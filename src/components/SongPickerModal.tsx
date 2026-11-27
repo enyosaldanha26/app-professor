@@ -1,14 +1,22 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Music, Plus, Search, X } from 'lucide-react';
-import type { GuitarRole, Song } from '../types';
-import { GUITAR_ROLES, formatSongLabel } from '../utils/date';
+import type { GuitarRole, Song, SongInstrument, SongLevel } from '../types';
+import {
+  CHORD_COUNT_OPTIONS,
+  GUITAR_ROLES,
+  SONG_INSTRUMENTS,
+  SONG_LEVELS,
+  formatChordCountLabel,
+  formatSongLabel,
+  getInstrumentStyles,
+  getSongLevelStyles,
+} from '../utils/date';
 
 interface SongPickerModalProps {
   isOpen: boolean;
   title: string;
   songs: Song[];
   selectedIds: string[];
-  availableRhythms: string[];
   allowGuitarRole?: boolean;
   initialRoles?: Record<string, GuitarRole | undefined>;
   onClose: () => void;
@@ -16,14 +24,15 @@ interface SongPickerModalProps {
   onCreateNewSong: () => void;
 }
 
-type ChordFilter = 'all' | 'upTo3' | '4' | '5to6' | '7plus';
+type InstrumentFilter = 'all' | SongInstrument;
+type LevelFilter = 'all' | SongLevel;
+type ChordFilter = 'all' | '2' | '3' | '4' | '5' | '6' | '7plus';
 
 export function SongPickerModal({
   isOpen,
   title,
   songs,
   selectedIds,
-  availableRhythms,
   allowGuitarRole = false,
   initialRoles = {},
   onClose,
@@ -33,7 +42,8 @@ export function SongPickerModal({
   const [draftIds, setDraftIds] = useState<string[]>([]);
   const [draftRoles, setDraftRoles] = useState<Record<string, GuitarRole | undefined>>({});
   const [search, setSearch] = useState('');
-  const [rhythmFilter, setRhythmFilter] = useState('all');
+  const [instrumentFilter, setInstrumentFilter] = useState<InstrumentFilter>('all');
+  const [levelFilter, setLevelFilter] = useState<LevelFilter>('all');
   const [chordFilter, setChordFilter] = useState<ChordFilter>('all');
 
   useEffect(() => {
@@ -41,38 +51,36 @@ export function SongPickerModal({
     setDraftIds(selectedIds);
     setDraftRoles(initialRoles || {});
     setSearch('');
-    setRhythmFilter('all');
+    setInstrumentFilter('all');
+    setLevelFilter('all');
     setChordFilter('all');
   }, [isOpen, selectedIds, initialRoles]);
-
-  const usedRhythms = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const r of availableRhythms) {
-      if (r.trim()) map.set(r.trim().toLowerCase(), r.trim());
-    }
-    for (const s of songs) {
-      if (s.rhythm.trim()) map.set(s.rhythm.trim().toLowerCase(), s.rhythm.trim());
-    }
-    return Array.from(map.values());
-  }, [availableRhythms, songs]);
 
   const filteredSongs = useMemo(() => {
     const query = search.trim().toLowerCase();
     return songs.filter((song) => {
       if (query) {
-        const hay = `${song.title} ${song.artist} ${song.rhythm} ${song.chords || ''}`.toLowerCase();
+        const hay = `${song.title} ${song.artist} ${song.instruments.join(' ')} ${song.level} ${song.strumming || ''} ${song.chords || ''}`.toLowerCase();
         if (!hay.includes(query)) return false;
       }
-      if (rhythmFilter !== 'all' && song.rhythm.toLowerCase() !== rhythmFilter.toLowerCase()) {
+      if (instrumentFilter !== 'all' && !song.instruments.includes(instrumentFilter)) {
         return false;
       }
-      if (chordFilter === 'upTo3' && song.chordCount > 3) return false;
-      if (chordFilter === '4' && song.chordCount !== 4) return false;
-      if (chordFilter === '5to6' && (song.chordCount < 5 || song.chordCount > 6)) return false;
-      if (chordFilter === '7plus' && song.chordCount < 7) return false;
+      if (levelFilter !== 'all' && song.level !== levelFilter) {
+        return false;
+      }
+      if (instrumentFilter !== 'Guitarra' && chordFilter !== 'all') {
+        const count = song.chordCount;
+        if (typeof count !== 'number') return false;
+        if (chordFilter === '7plus') {
+          if (count < 7) return false;
+        } else if (count !== Number(chordFilter)) {
+          return false;
+        }
+      }
       return true;
     });
-  }, [songs, search, rhythmFilter, chordFilter]);
+  }, [songs, search, instrumentFilter, levelFilter, chordFilter]);
 
   if (!isOpen) return null;
 
@@ -136,55 +144,88 @@ export function SongPickerModal({
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
             <button
               type="button"
-              onClick={() => setRhythmFilter('all')}
+              onClick={() => setInstrumentFilter('all')}
               className={`px-3 py-1 rounded-full text-xs font-semibold border shrink-0 cursor-pointer ${
-                rhythmFilter === 'all'
+                instrumentFilter === 'all'
                   ? 'bg-stone-900 text-white border-stone-900'
                   : 'bg-white text-stone-600 border-stone-200'
               }`}
             >
-              Todos ritmos
+              Todos
             </button>
-            {usedRhythms.map((r) => (
+            {SONG_INSTRUMENTS.map((inst) => (
               <button
-                key={r}
+                key={inst}
                 type="button"
-                onClick={() => setRhythmFilter(r)}
+                onClick={() => {
+                  setInstrumentFilter(inst);
+                  if (inst === 'Guitarra') setChordFilter('all');
+                }}
                 className={`px-3 py-1 rounded-full text-xs font-semibold border shrink-0 cursor-pointer ${
-                  rhythmFilter.toLowerCase() === r.toLowerCase()
-                    ? 'bg-amber-600 text-white border-amber-600'
+                  instrumentFilter === inst
+                    ? inst === 'Guitarra'
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-amber-600 text-white border-amber-600'
                     : 'bg-white text-stone-600 border-stone-200'
                 }`}
               >
-                {r}
+                {inst}
+              </button>
+            ))}
+
+            <span className="text-stone-300 px-0.5">|</span>
+
+            {SONG_LEVELS.map((lvl) => (
+              <button
+                key={lvl}
+                type="button"
+                onClick={() =>
+                  setLevelFilter((prev) => (prev === lvl ? 'all' : lvl))
+                }
+                className={`px-3 py-1 rounded-full text-xs font-semibold border shrink-0 cursor-pointer ${
+                  levelFilter === lvl
+                    ? 'bg-stone-900 text-white border-stone-900'
+                    : 'bg-white text-stone-600 border-stone-200'
+                }`}
+              >
+                {lvl}
               </button>
             ))}
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {(
-              [
-                ['all', 'Todos acordes'],
-                ['upTo3', 'Até 3'],
-                ['4', '4 acordes'],
-                ['5to6', '5 a 6'],
-                ['7plus', '7+'],
-              ] as Array<[ChordFilter, string]>
-            ).map(([key, label]) => (
+          {instrumentFilter !== 'Guitarra' && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               <button
-                key={key}
                 type="button"
-                onClick={() => setChordFilter(key)}
+                onClick={() => setChordFilter('all')}
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border shrink-0 cursor-pointer ${
-                  chordFilter === key
+                  chordFilter === 'all'
                     ? 'bg-amber-100 text-amber-900 border-amber-300'
                     : 'bg-white text-stone-500 border-stone-200'
                 }`}
               >
-                {label}
+                Todos acordes
               </button>
-            ))}
-          </div>
+              {CHORD_COUNT_OPTIONS.map((opt) => {
+                const key: ChordFilter =
+                  opt.value === 7 ? '7plus' : (String(opt.value) as ChordFilter);
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setChordFilter(key)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border shrink-0 cursor-pointer ${
+                      chordFilter === key
+                        ? 'bg-amber-100 text-amber-900 border-amber-300'
+                        : 'bg-white text-stone-500 border-stone-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-2">
@@ -213,6 +254,7 @@ export function SongPickerModal({
             filteredSongs.map((song) => {
               const checked = draftIds.includes(song.id);
               const selectedRole = draftRoles[song.id];
+              const chordLabel = formatChordCountLabel(song.chordCount);
 
               return (
                 <div
@@ -233,12 +275,29 @@ export function SongPickerModal({
                         {formatSongLabel(song)}
                       </p>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                        <span className="inline-flex items-center rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
-                          {song.rhythm}
+                        {song.instruments.map((inst) => (
+                          <span
+                            key={inst}
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold ${getInstrumentStyles(inst).badge}`}
+                          >
+                            {inst}
+                          </span>
+                        ))}
+                        <span
+                          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold ${getSongLevelStyles(song.level)}`}
+                        >
+                          {song.level}
                         </span>
-                        <span className="inline-flex items-center rounded-md bg-amber-100/80 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                          {song.chordCount === 1 ? '1 acorde' : `${song.chordCount} acordes`}
-                        </span>
+                        {song.strumming && (
+                          <span className="inline-flex items-center rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
+                            Batida: {song.strumming}
+                          </span>
+                        )}
+                        {chordLabel && (
+                          <span className="inline-flex items-center rounded-md bg-amber-100/80 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                            {chordLabel}
+                          </span>
+                        )}
                         {song.chords && (
                           <span className="text-[11px] text-stone-500 truncate">{song.chords}</span>
                         )}

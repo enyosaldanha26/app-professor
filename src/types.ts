@@ -15,13 +15,19 @@ export type SongPerformance = 'Em desenvolvimento' | 'Satisfatória' | 'Excelent
 
 export type GuitarRole = 'Base' | 'Solo';
 
+export type SongInstrument = 'Violão' | 'Guitarra';
+
+export type SongLevel = 'Fácil' | 'Intermediária' | 'Difícil';
+
 export interface Song {
   id: string;
+  instruments: SongInstrument[];
   title: string;
   artist: string;
-  rhythm: string;
-  chordCount: number;
+  level: SongLevel;
+  chordCount?: number | null; // 2..6 ou 7 ("7 ou mais"), opcional e apenas Violão
   chords?: string;
+  strumming?: string; // Batida (apenas Violão, opcional)
   notes?: string;
   createdAt: string;
 }

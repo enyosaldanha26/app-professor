@@ -10,7 +10,7 @@ import type {
   StudentSongProgress,
   SyncStatus,
 } from './types';
-import { DEFAULT_RHYTHMS, createId, getTodayLocalISO } from './utils/date';
+import { createId, getTodayLocalISO } from './utils/date';
 import { getSampleData } from './utils/sampleData';
 import {
   isFirebaseConfigured,
@@ -184,20 +184,6 @@ export function App() {
     [user],
   );
 
-  const availableRhythms = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const r of DEFAULT_RHYTHMS) {
-      map.set(r.toLowerCase(), r);
-    }
-    for (const r of appData.customRhythms) {
-      if (r.trim()) map.set(r.trim().toLowerCase(), r.trim());
-    }
-    for (const s of appData.songs) {
-      if (s.rhythm.trim()) map.set(s.rhythm.trim().toLowerCase(), s.rhythm.trim());
-    }
-    return Array.from(map.values());
-  }, [appData.customRhythms, appData.songs]);
-
   const selectedStudent = useMemo(
     () => appData.students.find((s) => s.id === selectedStudentId) || null,
     [appData.students, selectedStudentId],
@@ -301,19 +287,11 @@ export function App() {
   };
 
   const handleSaveSong = (values: SongFormValues, existingId?: string) => {
-    const customRhythms = [...appData.customRhythms];
-    const rhythmKnown =
-      DEFAULT_RHYTHMS.some((r) => r.toLowerCase() === values.rhythm.toLowerCase()) ||
-      customRhythms.some((r) => r.toLowerCase() === values.rhythm.toLowerCase());
-    if (!rhythmKnown) {
-      customRhythms.push(values.rhythm);
-    }
-
     if (existingId) {
       const updatedSongs = appData.songs.map((song) =>
         song.id === existingId ? { ...song, ...values } : song,
       );
-      persistData({ ...appData, songs: updatedSongs, customRhythms }, true);
+      persistData({ ...appData, songs: updatedSongs }, true);
       notify('Música atualizada!');
     } else {
       const newSong: Song = {
@@ -364,7 +342,6 @@ export function App() {
           ...appData,
           songs: [newSong, ...appData.songs],
           students: updatedStudents,
-          customRhythms,
         },
         true,
       );
@@ -608,7 +585,6 @@ export function App() {
             <SongsTab
               songs={appData.songs}
               students={appData.students}
-              availableRhythms={availableRhythms}
               onAddSong={() => {
                 setEditingSong(null);
                 setSongPrefill(null);
@@ -652,7 +628,6 @@ export function App() {
         initialSong={editingSong}
         prefillTitle={songPrefill?.title}
         prefillArtist={songPrefill?.artist}
-        availableRhythms={availableRhythms}
         onClose={() => {
           setIsSongFormOpen(false);
           setEditingSong(null);
@@ -671,7 +646,6 @@ export function App() {
           }
           songs={appData.songs}
           selectedIds={songPickerSelectedIds}
-          availableRhythms={availableRhythms}
           allowGuitarRole={selectedStudent.lessonTypes.includes('Guitarra')}
           initialRoles={songPickerInitialRoles}
           onClose={() => setSongPickerState((prev) => ({ ...prev, isOpen: false }))}

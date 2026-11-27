@@ -1,13 +1,21 @@
 import { useEffect, useState } from 'react';
-import { Minus, Music, Plus, X } from 'lucide-react';
-import type { Song } from '../types';
+import { Check, Music, X } from 'lucide-react';
+import type { Song, SongInstrument, SongLevel } from '../types';
+import {
+  CHORD_COUNT_OPTIONS,
+  SONG_INSTRUMENTS,
+  SONG_LEVELS,
+  STRUMMING_PATTERNS,
+} from '../utils/date';
 
 export interface SongFormValues {
+  instruments: SongInstrument[];
   title: string;
   artist: string;
-  rhythm: string;
-  chordCount: number;
+  level: SongLevel;
+  chordCount: number | null;
   chords: string;
+  strumming: string;
   notes: string;
 }
 
@@ -16,7 +24,6 @@ interface SongFormModalProps {
   initialSong?: Song | null;
   prefillTitle?: string;
   prefillArtist?: string;
-  availableRhythms: string[];
   onClose: () => void;
   onSave: (values: SongFormValues, existingId?: string) => void;
 }
@@ -26,74 +33,102 @@ export function SongFormModal({
   initialSong,
   prefillTitle = '',
   prefillArtist = '',
-  availableRhythms,
   onClose,
   onSave,
 }: SongFormModalProps) {
+  const [instruments, setInstruments] = useState<SongInstrument[]>(['Violão']);
   const [title, setTitle] = useState('');
   const [artist, setArtist] = useState('');
-  const [rhythm, setRhythm] = useState('Pop Rock');
-  const [customRhythm, setCustomRhythm] = useState('');
-  const [isUsingCustomRhythm, setIsUsingCustomRhythm] = useState(false);
-  const [chordCount, setChordCount] = useState<number>(4);
+  const [chordCount, setChordCount] = useState<number | null>(null);
   const [chords, setChords] = useState('');
+  const [strumming, setStrumming] = useState('');
+  const [customStrumming, setCustomStrumming] = useState('');
+  const [level, setLevel] = useState<SongLevel>('Fácil');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     if (initialSong) {
+      setInstruments(
+        initialSong.instruments.length > 0 ? initialSong.instruments : ['Violão'],
+      );
       setTitle(initialSong.title);
       setArtist(initialSong.artist);
-      const inList = availableRhythms.some(
-        (r) => r.toLowerCase() === initialSong.rhythm.toLowerCase(),
+      setChordCount(
+        typeof initialSong.chordCount === 'number' && initialSong.chordCount >= 2
+          ? Math.min(7, initialSong.chordCount)
+          : null,
       );
-      if (inList) {
-        setRhythm(initialSong.rhythm);
-        setCustomRhythm('');
-        setIsUsingCustomRhythm(false);
-      } else {
-        setRhythm(initialSong.rhythm);
-        setCustomRhythm(initialSong.rhythm);
-        setIsUsingCustomRhythm(true);
-      }
-      setChordCount(initialSong.chordCount);
       setChords(initialSong.chords || '');
+
+      const savedStrumming = (initialSong.strumming || '').trim();
+      if (!savedStrumming) {
+        setStrumming('');
+        setCustomStrumming('');
+      } else if (STRUMMING_PATTERNS.includes(savedStrumming)) {
+        setStrumming(savedStrumming);
+        setCustomStrumming('');
+      } else {
+        setStrumming('Outros');
+        setCustomStrumming(savedStrumming);
+      }
+
+      setLevel(initialSong.level || 'Fácil');
       setNotes(initialSong.notes || '');
     } else {
+      setInstruments(['Violão']);
       setTitle(prefillTitle);
       setArtist(prefillArtist);
-      setRhythm(availableRhythms[0] || 'Pop Rock');
-      setCustomRhythm('');
-      setIsUsingCustomRhythm(false);
-      setChordCount(4);
+      setChordCount(null);
       setChords('');
+      setStrumming('');
+      setCustomStrumming('');
+      setLevel('Fácil');
       setNotes('');
     }
     setError(null);
-  }, [isOpen, initialSong, prefillTitle, prefillArtist, availableRhythms]);
+  }, [isOpen, initialSong, prefillTitle, prefillArtist]);
 
   if (!isOpen) return null;
 
-  const finalRhythm = isUsingCustomRhythm ? customRhythm.trim() : rhythm.trim();
+  const hasViolao = instruments.includes('Violão');
+
+  const toggleInstrument = (instrument: SongInstrument) => {
+    setError(null);
+    setInstruments((prev) =>
+      prev.includes(instrument)
+        ? prev.filter((item) => item !== instrument)
+        : [...prev, instrument],
+    );
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (instruments.length === 0) {
+      setError('Selecione Violão, Guitarra ou os dois.');
+      return;
+    }
     if (!title.trim()) {
       setError('Informe o nome da música.');
       return;
     }
-    if (!finalRhythm) {
-      setError('Selecione ou digite um ritmo.');
-      return;
+
+    let finalStrumming = '';
+    if (hasViolao && strumming) {
+      finalStrumming =
+        strumming === 'Outros' ? customStrumming.trim() || 'Outros' : strumming;
     }
+
     onSave(
       {
+        instruments,
         title: title.trim(),
         artist: artist.trim(),
-        rhythm: finalRhythm,
-        chordCount: Math.max(0, Math.min(50, Number(chordCount) || 0)),
-        chords: chords.trim(),
+        level,
+        chordCount: hasViolao ? chordCount : null,
+        chords: hasViolao ? chords.trim() : '',
+        strumming: hasViolao ? finalStrumming : '',
         notes: notes.trim(),
       },
       initialSong?.id,
@@ -123,6 +158,40 @@ export function SongFormModal({
         </div>
 
         <form onSubmit={handleSubmit} className="overflow-y-auto p-5 space-y-4">
+          {/* Instrumento: Violão | Guitarra (pode marcar os dois) */}
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <label className="block text-xs font-semibold text-stone-700">
+                Instrumento *
+              </label>
+              <span className="text-[11px] text-stone-500">Você pode marcar os dois</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {SONG_INSTRUMENTS.map((item) => {
+                const selected = instruments.includes(item);
+                return (
+                  <button
+                    key={item}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => toggleInstrument(item)}
+                    className={`min-h-[46px] px-3 py-2.5 rounded-2xl text-sm font-semibold border transition inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                      selected
+                        ? item === 'Guitarra'
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                          : 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                        : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                    }`}
+                  >
+                    {selected && <Check className="w-4 h-4 shrink-0" strokeWidth={2.8} />}
+                    <span>{item}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Nome da música e Artista / Banda */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-stone-700 mb-1.5">
@@ -155,24 +224,117 @@ export function SongFormModal({
             </div>
           </div>
 
-          {/* Ritmo */}
+          {/* Campos exclusivos de Violão */}
+          {hasViolao && (
+            <div className="rounded-3xl bg-amber-50/50 border border-amber-200/70 p-4 space-y-4">
+              {/* Acordes (opcional: 2, 3, 4, 5, 6, 7 ou mais) */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="block text-xs font-semibold text-stone-700">
+                    Quantos acordes (opcional)
+                  </label>
+                  <span className="text-[11px] text-stone-500">Para violão</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {CHORD_COUNT_OPTIONS.map((opt) => {
+                    const selected = chordCount === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() =>
+                          setChordCount((prev) => (prev === opt.value ? null : opt.value))
+                        }
+                        className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-bold border transition cursor-pointer ${
+                          selected
+                            ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                            : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+                  Quais acordes (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={chords}
+                  onChange={(e) => setChords(e.target.value)}
+                  placeholder="Ex: G, D, Em, C"
+                  className="w-full min-h-[44px] rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
+              {/* Batida */}
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-2">
+                  Batida (opcional)
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {STRUMMING_PATTERNS.map((pattern) => {
+                    const selected = strumming === pattern;
+                    return (
+                      <button
+                        key={pattern}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => {
+                          if (selected) {
+                            setStrumming('');
+                            setCustomStrumming('');
+                          } else {
+                            setStrumming(pattern);
+                          }
+                        }}
+                        className={`min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                          selected
+                            ? 'bg-stone-900 text-white border-stone-900 shadow-2xs'
+                            : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
+                        }`}
+                      >
+                        {pattern}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {strumming === 'Outros' && (
+                  <input
+                    type="text"
+                    value={customStrumming}
+                    onChange={(e) => setCustomStrumming(e.target.value)}
+                    placeholder="Descreva a batida (opcional)"
+                    className="mt-2.5 w-full min-h-[44px] rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Nível da música */}
           <div>
-            <label className="block text-xs font-semibold text-stone-700 mb-2">Ritmo *</label>
-            <div className="flex flex-wrap gap-1.5">
-              {availableRhythms.map((item) => {
-                const selected = !isUsingCustomRhythm && rhythm.toLowerCase() === item.toLowerCase();
+            <label className="block text-xs font-semibold text-stone-700 mb-2">
+              Nível da música *
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {SONG_LEVELS.map((item) => {
+                const selected = level === item;
                 return (
                   <button
                     key={item}
                     type="button"
-                    onClick={() => {
-                      setRhythm(item);
-                      setIsUsingCustomRhythm(false);
-                      setError(null);
-                    }}
-                    className={`min-h-[36px] px-3 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                    aria-pressed={selected}
+                    onClick={() => setLevel(item)}
+                    className={`min-h-[44px] px-2 py-2 rounded-2xl text-xs sm:text-sm font-semibold border transition cursor-pointer ${
                       selected
-                        ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                        ? 'bg-stone-900 text-white border-stone-900 shadow-2xs'
                         : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
                     }`}
                   >
@@ -180,92 +342,18 @@ export function SongFormModal({
                   </button>
                 );
               })}
-              <button
-                type="button"
-                onClick={() => setIsUsingCustomRhythm(true)}
-                className={`min-h-[36px] px-3 py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer ${
-                  isUsingCustomRhythm
-                    ? 'bg-stone-900 text-white border-stone-900'
-                    : 'bg-white text-amber-700 border-amber-300 hover:bg-amber-50'
-                }`}
-              >
-                + Outro ritmo
-              </button>
-            </div>
-
-            {isUsingCustomRhythm && (
-              <input
-                type="text"
-                value={customRhythm}
-                onChange={(e) => {
-                  setCustomRhythm(e.target.value);
-                  setError(null);
-                }}
-                placeholder="Digite o ritmo (ex: Pagode, Samba, Folk...)"
-                className="mt-2.5 w-full min-h-[44px] rounded-2xl border border-stone-200 px-3.5 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
-              />
-            )}
-          </div>
-
-          {/* Quantos acordes */}
-          <div>
-            <label className="block text-xs font-semibold text-stone-700 mb-1.5">
-              Quantos acordes são? *
-            </label>
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setChordCount((prev) => Math.max(0, prev - 1))}
-                aria-label="Diminuir quantidade de acordes"
-                className="w-12 h-12 rounded-2xl border border-stone-200 bg-stone-50 hover:bg-stone-100 flex items-center justify-center text-stone-700 cursor-pointer"
-              >
-                <Minus className="w-5 h-5" />
-              </button>
-              <input
-                type="number"
-                min={0}
-                max={50}
-                value={chordCount}
-                onChange={(e) => setChordCount(Math.max(0, Number(e.target.value) || 0))}
-                className="w-24 h-12 rounded-2xl border border-stone-200 text-center text-lg font-bold text-stone-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
-              />
-              <button
-                type="button"
-                onClick={() => setChordCount((prev) => Math.min(50, prev + 1))}
-                aria-label="Aumentar quantidade de acordes"
-                className="w-12 h-12 rounded-2xl border border-stone-200 bg-stone-50 hover:bg-stone-100 flex items-center justify-center text-stone-700 cursor-pointer"
-              >
-                <Plus className="w-5 h-5" />
-              </button>
-              <span className="text-xs text-stone-500">
-                {chordCount === 1 ? '1 acorde' : `${chordCount} acordes`}
-              </span>
             </div>
           </div>
 
-          {/* Opcionais */}
           <div>
             <label className="block text-xs font-semibold text-stone-700 mb-1.5">
-              Quais acordes (opcional)
-            </label>
-            <input
-              type="text"
-              value={chords}
-              onChange={(e) => setChords(e.target.value)}
-              placeholder="Ex: G, D, Em, C"
-              className="w-full min-h-[44px] rounded-2xl border border-stone-200 px-3.5 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-stone-700 mb-1.5">
-              Observações / Tom / Batida (opcional)
+              Observações (opcional)
             </label>
             <textarea
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Ex: Capotraste na 2ª casa, batida pop rock..."
+              placeholder="Ex: Capotraste na 2ª casa, solo introdutório..."
               className="w-full rounded-2xl border border-stone-200 px-3.5 py-2.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
             />
           </div>

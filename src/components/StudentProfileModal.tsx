@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { Song, Student } from '../types';
 import {
+  formatChordCountLabel,
   formatDateBR,
   formatSongLabel,
   formatTimeBR,
@@ -199,8 +200,14 @@ export function StudentProfileModal({
                               </span>
                             </div>
                             <p className="text-[11px] text-stone-500">
-                              {song.rhythm} •{' '}
-                              {song.chordCount === 1 ? '1 acorde' : `${song.chordCount} acordes`}
+                              {[
+                                song.instruments.join(' / '),
+                                song.level,
+                                song.strumming ? `Batida: ${song.strumming}` : '',
+                                formatChordCountLabel(song.chordCount),
+                              ]
+                                .filter(Boolean)
+                                .join(' • ')}
                             </p>
                           </div>
 

@@ -28,12 +28,14 @@ import type {
 } from '../types';
 import {
   GUITAR_ROLES,
+  formatChordCountLabel,
   formatDateBR,
   formatSongLabel,
   formatTimeBR,
   formatWeeksLabel,
   getInstrumentStyles,
   getPerformanceStyles,
+  getSongLevelStyles,
   getTodayLocalISO,
 } from '../utils/date';
 import { CompleteSongModal } from './CompleteSongModal';
@@ -454,12 +456,21 @@ export function StudentDetailView({
                       </div>
 
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                        <span className="inline-flex items-center rounded-md bg-white border border-stone-200 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
-                          {song.rhythm}
+                        <span
+                          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold ${getSongLevelStyles(song.level)}`}
+                        >
+                          {song.level}
                         </span>
-                        <span className="inline-flex items-center rounded-md bg-amber-100/90 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                          {song.chordCount === 1 ? '1 acorde' : `${song.chordCount} acordes`}
-                        </span>
+                        {song.strumming && (
+                          <span className="inline-flex items-center rounded-md bg-white border border-stone-200 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
+                            Batida: {song.strumming}
+                          </span>
+                        )}
+                        {formatChordCountLabel(song.chordCount) && (
+                          <span className="inline-flex items-center rounded-md bg-amber-100/90 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                            {formatChordCountLabel(song.chordCount)}
+                          </span>
+                        )}
                         <span className="inline-flex items-center rounded-md bg-stone-200/70 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
                           Início: {formatDateBR(entry.startedAt)} ({formatWeeksLabel(entry.startedAt)})
                         </span>
@@ -671,8 +682,14 @@ export function StudentDetailView({
                             )}
                           </div>
                           <p className="text-xs text-stone-500 mt-0.5">
-                            {song.rhythm} • {song.chordCount}{' '}
-                            {song.chordCount === 1 ? 'acorde' : 'acordes'}
+                            {[
+                              song.instruments.join(' / '),
+                              song.level,
+                              song.strumming ? `Batida: ${song.strumming}` : '',
+                              formatChordCountLabel(song.chordCount),
+                            ]
+                              .filter(Boolean)
+                              .join(' • ')}
                           </p>
                         </div>
                       );
@@ -832,8 +849,14 @@ export function StudentDetailView({
                                 )}
                               </div>
                               <p className="text-xs text-stone-500">
-                                {song.rhythm} • {song.chordCount}{' '}
-                                {song.chordCount === 1 ? 'acorde' : 'acordes'}
+                                {[
+                                  song.instruments.join(' / '),
+                                  song.level,
+                                  song.strumming ? `Batida: ${song.strumming}` : '',
+                                  formatChordCountLabel(song.chordCount),
+                                ]
+                                  .filter(Boolean)
+                                  .join(' • ')}
                               </p>
                             </div>
                             <button

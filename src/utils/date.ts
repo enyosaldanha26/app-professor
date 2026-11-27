@@ -3,6 +3,8 @@ import type {
   GuitarRole,
   InstrumentType,
   Song,
+  SongInstrument,
+  SongLevel,
   SongPerformance,
 } from '../types';
 
@@ -22,6 +24,27 @@ export const INSTRUMENT_TYPES: InstrumentType[] = [
   'Musicalização',
 ];
 
+export const SONG_INSTRUMENTS: SongInstrument[] = ['Violão', 'Guitarra'];
+
+export const SONG_LEVELS: SongLevel[] = ['Fácil', 'Intermediária', 'Difícil'];
+
+export const STRUMMING_PATTERNS: string[] = [
+  'Pop rock',
+  'Circular',
+  'Mesclado',
+  'Tá__ Ta Ta Ti',
+  'Outros',
+];
+
+export const CHORD_COUNT_OPTIONS: Array<{ value: number; label: string }> = [
+  { value: 2, label: '2' },
+  { value: 3, label: '3' },
+  { value: 4, label: '4' },
+  { value: 5, label: '5' },
+  { value: 6, label: '6' },
+  { value: 7, label: '7 ou mais' },
+];
+
 export const SONG_PERFORMANCE_LEVELS: SongPerformance[] = [
   'Em desenvolvimento',
   'Satisfatória',
@@ -29,19 +52,6 @@ export const SONG_PERFORMANCE_LEVELS: SongPerformance[] = [
 ];
 
 export const GUITAR_ROLES: GuitarRole[] = ['Base', 'Solo'];
-
-export const DEFAULT_RHYTHMS: string[] = [
-  'Pop Rock',
-  'Balada',
-  'MPB',
-  'Rock',
-  'Sertanejo',
-  'Reggae',
-  'Bossa Nova',
-  'Blues',
-  'Gospel',
-  'Infantil',
-];
 
 export const DURATION_OPTIONS = [30, 40];
 
@@ -106,6 +116,25 @@ export function formatSongLabel(song: Pick<Song, 'title' | 'artist'>): string {
   const title = song.title.trim();
   const artist = song.artist.trim();
   return artist ? `${title} - ${artist}` : title;
+}
+
+export function formatChordCountLabel(chordCount?: number | null): string {
+  if (typeof chordCount !== 'number' || Number.isNaN(chordCount) || chordCount < 2) {
+    return '';
+  }
+  if (chordCount >= 7) return '7 ou mais acordes';
+  return `${chordCount} acordes`;
+}
+
+export function getSongLevelStyles(level: SongLevel): string {
+  switch (level) {
+    case 'Fácil':
+      return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+    case 'Intermediária':
+      return 'bg-amber-100 text-amber-800 border-amber-200';
+    case 'Difícil':
+      return 'bg-rose-100 text-rose-800 border-rose-200';
+  }
 }
 
 export function createId(prefix = 'id'): string {

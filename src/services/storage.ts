@@ -5,6 +5,8 @@ import type {
   InstrumentType,
   LessonRecord,
   Song,
+  SongInstrument,
+  SongLevel,
   SongPerformance,
   Student,
   StudentSongProgress,
@@ -16,6 +18,14 @@ const APP_DATA_STORAGE_KEY = 'acorde_app_data_v1';
 
 function isValidInstrumentType(value: unknown): value is InstrumentType {
   return value === 'Violão' || value === 'Guitarra' || value === 'Musicalização';
+}
+
+function isValidSongInstrument(value: unknown): value is SongInstrument {
+  return value === 'Violão' || value === 'Guitarra';
+}
+
+function isValidSongLevel(value: unknown): value is SongLevel {
+  return value === 'Fácil' || value === 'Intermediária' || value === 'Difícil';
 }
 
 function isValidPerformance(value: unknown): value is SongPerformance {
@@ -39,14 +49,47 @@ export function createEmptyAppData(): AppData {
   };
 }
 
-function normalizeSong(raw: Partial<Song>): Song {
+function normalizeSong(raw: Partial<Song> & { rhythm?: unknown }): Song {
+  const rawInstruments = Array.isArray(raw.instruments)
+    ? raw.instruments.filter(isValidSongInstrument)
+    : [];
+  const instruments: SongInstrument[] =
+    rawInstruments.length > 0 ? Array.from(new Set(rawInstruments)) : ['Violão'];
+  const hasViolao = instruments.includes('Violão');
+
+  const level: SongLevel = isValidSongLevel(raw.level) ? raw.level : 'Fácil';
+
+  let chordCount: number | null = null;
+  if (
+    hasViolao &&
+    typeof raw.chordCount === 'number' &&
+    !Number.isNaN(raw.chordCount) &&
+    raw.chordCount >= 2
+  ) {
+    chordCount = Math.min(7, Math.round(raw.chordCount));
+  }
+
+  let strumming = '';
+  if (hasViolao) {
+    if (raw.strumming && String(raw.strumming).trim()) {
+      strumming = String(raw.strumming).trim();
+    } else if (
+      typeof raw.rhythm === 'string' &&
+      raw.rhythm.trim().toLowerCase() === 'pop rock'
+    ) {
+      strumming = 'Pop rock';
+    }
+  }
+
   return {
     id: String(raw.id || ''),
+    instruments,
     title: String(raw.title || ''),
     artist: String(raw.artist || ''),
-    rhythm: String(raw.rhythm || 'Pop Rock'),
-    chordCount: typeof raw.chordCount === 'number' && !Number.isNaN(raw.chordCount) ? raw.chordCount : 0,
-    chords: raw.chords ? String(raw.chords) : '',
+    level,
+    chordCount,
+    chords: hasViolao && raw.chords ? String(raw.chords) : '',
+    strumming,
     notes: raw.notes ? String(raw.notes) : '',
     createdAt: raw.createdAt ? String(raw.createdAt) : new Date().toISOString(),
   };
