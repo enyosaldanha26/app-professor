@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <rect width="128" height="128" rx="30" fill="#D97706" />
+  <rect x="6" y="6" width="116" height="116" rx="25" fill="url(#warmGrad)" />
+  <path
+    d="M78 30V77.5C78 85.5081 71.0604 92 62.5 92C53.9396 92 47 85.5081 47 77.5C47 69.4919 53.9396 63 62.5 63C65.6541 63 68.5877 63.8825 71 65.4V42L45 48.5V84.5C45 92.5081 38.0604 99 29.5 99C20.9396 99 14 92.5081 14 84.5"
+    stroke="none"
+  />
+  <path
+    d="M84 32C84 30.3431 82.6569 29 81 29H77C75.3431 29 74 30.3431 74 32V73.2C71.1 71.15 67.35 70 63.2 70C53.7 70 46 76.94 46 85.5C46 94.06 53.7 101 63.2 101C72.7 101 80.4 94.06 80.4 85.5V48.5L96.8 53.2C98.35 53.65 100 52.48 100 50.87V41.5C100 40.3 99.2 39.25 98.05 38.92L84 34.8V32Z"
+    fill="#FFFBEB"
+  />
+  <circle cx="63.2" cy="85.5" r="7.5" fill="#D97706" />
+  <defs>
+    <linearGradient id="warmGrad" x1="12" y1="10" x2="116" y2="118" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F59E0B" />
+      <stop offset="1" stop-color="#B45309" />
+    </linearGradient>
+  </defs>
+</svg>

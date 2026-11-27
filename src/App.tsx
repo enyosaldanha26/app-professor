@@ -1,0 +1,617 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
+import { CheckCircle2 } from 'lucide-react';
+import type { ActiveTab, AppData, Song, Student, SyncStatus } from './types';
+import { DEFAULT_RHYTHMS, createId } from './utils/date';
+import { getSampleData } from './utils/sampleData';
+import {
+  isFirebaseConfigured,
+  signInWithGoogle,
+  signOutUser,
+  subscribeAuth,
+} from './services/firebase';
+import {
+  createEmptyAppData,
+  loadLocalData,
+  saveLocalData,
+  saveUserData,
+  subscribeUserData,
+} from './services/storage';
+import { LoginScreen } from './components/LoginScreen';
+import { FirebaseConfigModal } from './components/FirebaseConfigModal';
+import { AccountModal } from './components/AccountModal';
+import { Layout } from './components/Layout';
+import { StudentsTab } from './components/StudentsTab';
+import { StudentDetailView } from './components/StudentDetailView';
+import { StudentFormModal, type StudentFormValues } from './components/StudentFormModal';
+import { SongsTab } from './components/SongsTab';
+import { SongFormModal, type SongFormValues } from './components/SongFormModal';
+import { SongPickerModal } from './components/SongPickerModal';
+import { CalendarTab } from './components/CalendarTab';
+import { PaymentsTab } from './components/PaymentsTab';
+
+const LOCAL_MODE_KEY = 'acorde_local_mode_v1';
+
+interface SongPrefillContext {
+  title: string;
+  artist: string;
+  attachToStudentId?: string;
+  attachTarget?: 'working' | 'next';
+  removeTodoIndex?: number;
+}
+
+export function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isLocalMode, setIsLocalMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(LOCAL_MODE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [firebaseReady, setFirebaseReady] = useState<boolean>(() => isFirebaseConfigured());
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [appData, setAppData] = useState<AppData>(() => loadLocalData());
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('alunos');
+  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+
+  const [isStudentFormOpen, setIsStudentFormOpen] = useState(false);
+  const [editingStudent, setEditingStudent] = useState<Student | null>(null);
+
+  const [isSongFormOpen, setIsSongFormOpen] = useState(false);
+  const [editingSong, setEditingSong] = useState<Song | null>(null);
+  const [songPrefill, setSongPrefill] = useState<SongPrefillContext | null>(null);
+
+  const [songPickerState, setSongPickerState] = useState<{
+    isOpen: boolean;
+    target: 'working' | 'next';
+  }>({ isOpen: false, target: 'working' });
+
+  const [isFirebaseModalOpen, setIsFirebaseModalOpen] = useState(false);
+  const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const cloudDebounceRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const notify = useCallback((message: string) => {
+    setToastMessage(message);
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+    }, 3200);
+  }, []);
+
+  // Escuta autenticação Firebase quando configurado
+  useEffect(() => {
+    if (!firebaseReady) {
+      setAuthReady(true);
+      setUser(null);
+      return;
+    }
+
+    const unsubscribe = subscribeAuth((firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+      if (firebaseUser) {
+        setAuthError(null);
+      }
+    });
+
+    return () => unsubscribe();
+  }, [firebaseReady]);
+
+  // Escuta dados na nuvem quando autenticado
+  useEffect(() => {
+    if (!user) {
+      setSyncStatus('local');
+      return;
+    }
+
+    setSyncStatus('syncing');
+    const unsubscribe = subscribeUserData(
+      user.uid,
+      (cloudData) => {
+        setAppData(cloudData);
+        setSyncStatus('synced');
+      },
+      (err) => {
+        console.error('Erro na sincronização com Firestore:', err);
+        setSyncStatus('error');
+        notify('Não foi possível sincronizar agora. Dados mantidos localmente.');
+      },
+    );
+
+    return () => unsubscribe();
+  }, [user, notify]);
+
+  useEffect(() => {
+    return () => {
+      if (cloudDebounceRef.current) window.clearTimeout(cloudDebounceRef.current);
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const persistData = useCallback(
+    (nextData: AppData, immediate = true) => {
+      const withTimestamp: AppData = {
+        ...nextData,
+        updatedAt: new Date().toISOString(),
+      };
+      setAppData(withTimestamp);
+      saveLocalData(withTimestamp);
+
+      if (!user) {
+        setSyncStatus('local');
+        return;
+      }
+
+      setSyncStatus('syncing');
+      if (cloudDebounceRef.current) {
+        window.clearTimeout(cloudDebounceRef.current);
+      }
+
+      const executeCloudSave = () => {
+        void saveUserData(user.uid, withTimestamp)
+          .then(() => setSyncStatus('synced'))
+          .catch((err) => {
+            console.error('Erro ao salvar na nuvem:', err);
+            setSyncStatus('error');
+          });
+      };
+
+      if (immediate) {
+        executeCloudSave();
+      } else {
+        cloudDebounceRef.current = window.setTimeout(executeCloudSave, 450);
+      }
+    },
+    [user],
+  );
+
+  const availableRhythms = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of DEFAULT_RHYTHMS) {
+      map.set(r.toLowerCase(), r);
+    }
+    for (const r of appData.customRhythms) {
+      if (r.trim()) map.set(r.trim().toLowerCase(), r.trim());
+    }
+    for (const s of appData.songs) {
+      if (s.rhythm.trim()) map.set(s.rhythm.trim().toLowerCase(), s.rhythm.trim());
+    }
+    return Array.from(map.values());
+  }, [appData.customRhythms, appData.songs]);
+
+  const selectedStudent = useMemo(
+    () => appData.students.find((s) => s.id === selectedStudentId) || null,
+    [appData.students, selectedStudentId],
+  );
+
+  const handleGoogleLogin = async () => {
+    setAuthError(null);
+    setAuthLoading(true);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Não foi possível entrar com sua conta Google.';
+      setAuthError(message);
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleUseLocalMode = () => {
+    try {
+      localStorage.setItem(LOCAL_MODE_KEY, 'true');
+    } catch {
+      // ignora erro de storage
+    }
+    setIsLocalMode(true);
+    setAuthError(null);
+  };
+
+  const handleLogout = async () => {
+    if (user) {
+      await signOutUser();
+    }
+    try {
+      localStorage.removeItem(LOCAL_MODE_KEY);
+    } catch {
+      // ignora erro de storage
+    }
+    setIsLocalMode(false);
+    setSelectedStudentId(null);
+    setActiveTab('alunos');
+  };
+
+  const handleSaveStudent = (values: StudentFormValues, existingId?: string) => {
+    const now = new Date().toISOString();
+
+    if (existingId) {
+      const updatedStudents = appData.students.map((s) =>
+        s.id === existingId
+          ? {
+              ...s,
+              ...values,
+              updatedAt: now,
+            }
+          : s,
+      );
+      persistData({ ...appData, students: updatedStudents }, true);
+      notify('Dados do aluno atualizados!');
+    } else {
+      const newStudent: Student = {
+        id: createId('student'),
+        ...values,
+        workingSongIds: [],
+        lessonNotes: '',
+        nextLessonSongIds: [],
+        nextLessonToLearn: [],
+        nextLessonNotes: '',
+        history: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      persistData({ ...appData, students: [newStudent, ...appData.students] }, true);
+      setSelectedStudentId(newStudent.id);
+      notify(`${newStudent.name} adicionado(a)!`);
+    }
+
+    setIsStudentFormOpen(false);
+    setEditingStudent(null);
+  };
+
+  const handleUpdateStudent = (updated: Student) => {
+    const updatedStudents = appData.students.map((s) =>
+      s.id === updated.id ? updated : s,
+    );
+    // Debounce na nuvem para digitação fluida em anotações
+    persistData({ ...appData, students: updatedStudents }, false);
+  };
+
+  const handleDeleteStudent = (studentId: string) => {
+    const target = appData.students.find((s) => s.id === studentId);
+    const updatedStudents = appData.students.filter((s) => s.id !== studentId);
+    persistData({ ...appData, students: updatedStudents }, true);
+    setSelectedStudentId(null);
+    notify(target ? `${target.name} removido(a).` : 'Aluno removido.');
+  };
+
+  const handleSaveSong = (values: SongFormValues, existingId?: string) => {
+    const customRhythms = [...appData.customRhythms];
+    const rhythmKnown =
+      DEFAULT_RHYTHMS.some((r) => r.toLowerCase() === values.rhythm.toLowerCase()) ||
+      customRhythms.some((r) => r.toLowerCase() === values.rhythm.toLowerCase());
+    if (!rhythmKnown) {
+      customRhythms.push(values.rhythm);
+    }
+
+    if (existingId) {
+      const updatedSongs = appData.songs.map((song) =>
+        song.id === existingId ? { ...song, ...values } : song,
+      );
+      persistData({ ...appData, songs: updatedSongs, customRhythms }, true);
+      notify('Música atualizada!');
+    } else {
+      const newSong: Song = {
+        id: createId('song'),
+        ...values,
+        createdAt: new Date().toISOString(),
+      };
+
+      let updatedStudents = appData.students;
+      if (songPrefill?.attachToStudentId && songPrefill.attachTarget) {
+        updatedStudents = appData.students.map((student) => {
+          if (student.id !== songPrefill.attachToStudentId) return student;
+          const nextStudent = { ...student, updatedAt: new Date().toISOString() };
+          if (songPrefill.attachTarget === 'working') {
+            nextStudent.workingSongIds = Array.from(
+              new Set([...student.workingSongIds, newSong.id]),
+            );
+          } else {
+            nextStudent.nextLessonSongIds = Array.from(
+              new Set([...student.nextLessonSongIds, newSong.id]),
+            );
+            if (typeof songPrefill.removeTodoIndex === 'number') {
+              nextStudent.nextLessonToLearn = student.nextLessonToLearn.filter(
+                (_, idx) => idx !== songPrefill.removeTodoIndex,
+              );
+            }
+          }
+          return nextStudent;
+        });
+      }
+
+      persistData(
+        {
+          ...appData,
+          songs: [newSong, ...appData.songs],
+          students: updatedStudents,
+          customRhythms,
+        },
+        true,
+      );
+      notify(`"${newSong.title}" adicionada ao repertório!`);
+    }
+
+    setIsSongFormOpen(false);
+    setEditingSong(null);
+    setSongPrefill(null);
+  };
+
+  const handleDeleteSong = (songId: string) => {
+    const target = appData.songs.find((s) => s.id === songId);
+    const updatedSongs = appData.songs.filter((s) => s.id !== songId);
+    const updatedStudents = appData.students.map((student) => ({
+      ...student,
+      workingSongIds: student.workingSongIds.filter((id) => id !== songId),
+      nextLessonSongIds: student.nextLessonSongIds.filter((id) => id !== songId),
+    }));
+    persistData({ ...appData, songs: updatedSongs, students: updatedStudents }, true);
+    notify(target ? `"${target.title}" removida.` : 'Música removida.');
+  };
+
+  const handleLoadSamples = () => {
+    const sample = getSampleData();
+    const existingSongIds = new Set(appData.songs.map((s) => s.id));
+    const existingStudentIds = new Set(appData.students.map((s) => s.id));
+    const merged: AppData = {
+      songs: [
+        ...appData.songs,
+        ...sample.songs.filter((s) => !existingSongIds.has(s.id)),
+      ],
+      students: [
+        ...appData.students,
+        ...sample.students.filter((s) => !existingStudentIds.has(s.id)),
+      ],
+      customRhythms: appData.customRhythms,
+      updatedAt: new Date().toISOString(),
+    };
+    persistData(merged, true);
+    notify('Exemplos carregados! Você pode editar ou excluir quando quiser.');
+  };
+
+  const handleQuickCreateSongFromTodo = (itemText: string, index: number) => {
+    if (!selectedStudent) return;
+    const parts = itemText.split(' - ');
+    const title = parts[0]?.trim() || itemText.trim();
+    const artist = parts.slice(1).join(' - ').trim();
+    setEditingSong(null);
+    setSongPrefill({
+      title,
+      artist,
+      attachToStudentId: selectedStudent.id,
+      attachTarget: 'next',
+      removeTodoIndex: index,
+    });
+    setIsSongFormOpen(true);
+  };
+
+  const handleConfirmSongPicker = (songIds: string[]) => {
+    if (!selectedStudent) return;
+    const now = new Date().toISOString();
+    const updated: Student =
+      songPickerState.target === 'working'
+        ? { ...selectedStudent, workingSongIds: songIds, updatedAt: now }
+        : { ...selectedStudent, nextLessonSongIds: songIds, updatedAt: now };
+
+    const updatedStudents = appData.students.map((s) =>
+      s.id === updated.id ? updated : s,
+    );
+    persistData({ ...appData, students: updatedStudents }, true);
+    setSongPickerState((prev) => ({ ...prev, isOpen: false }));
+    notify('Músicas atualizadas!');
+  };
+
+  const isAuthenticatedOrLocal = Boolean(user) || isLocalMode;
+
+  if (!authReady) {
+    return (
+      <div className="min-h-dvh bg-[#FAF8F5] flex items-center justify-center p-6">
+        <div className="text-center space-y-2">
+          <div className="w-10 h-10 rounded-full border-4 border-amber-200 border-t-amber-600 animate-spin mx-auto" />
+          <p className="text-sm font-semibold text-stone-600">Carregando Acorde...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {!isAuthenticatedOrLocal ? (
+        <LoginScreen
+          isConfigured={firebaseReady}
+          isLoading={authLoading}
+          authError={authError}
+          onGoogleLogin={handleGoogleLogin}
+          onUseLocalMode={handleUseLocalMode}
+          onOpenFirebaseConfig={() => setIsFirebaseModalOpen(true)}
+        />
+      ) : (
+        <Layout
+          activeTab={activeTab}
+          onTabChange={(tab) => {
+            setActiveTab(tab);
+            if (tab !== 'alunos') {
+              setSelectedStudentId(null);
+            }
+          }}
+          studentCount={appData.students.length}
+          songCount={appData.songs.length}
+          user={user}
+          syncStatus={syncStatus}
+          onOpenAccount={() => setIsAccountModalOpen(true)}
+        >
+          {activeTab === 'alunos' && selectedStudent ? (
+            <StudentDetailView
+              student={selectedStudent}
+              songs={appData.songs}
+              onBack={() => setSelectedStudentId(null)}
+              onEdit={() => {
+                setEditingStudent(selectedStudent);
+                setIsStudentFormOpen(true);
+              }}
+              onDelete={() => handleDeleteStudent(selectedStudent.id)}
+              onUpdateStudent={handleUpdateStudent}
+              onOpenSongPicker={(target) =>
+                setSongPickerState({ isOpen: true, target })
+              }
+              onQuickCreateSongFromTodo={handleQuickCreateSongFromTodo}
+              onNotify={notify}
+            />
+          ) : activeTab === 'alunos' ? (
+            <StudentsTab
+              students={appData.students}
+              songs={appData.songs}
+              onAddStudent={() => {
+                setEditingStudent(null);
+                setIsStudentFormOpen(true);
+              }}
+              onSelectStudent={(id) => setSelectedStudentId(id)}
+              onLoadSamples={handleLoadSamples}
+            />
+          ) : activeTab === 'musicas' ? (
+            <SongsTab
+              songs={appData.songs}
+              students={appData.students}
+              availableRhythms={availableRhythms}
+              onAddSong={() => {
+                setEditingSong(null);
+                setSongPrefill(null);
+                setIsSongFormOpen(true);
+              }}
+              onEditSong={(song) => {
+                setEditingSong(song);
+                setSongPrefill(null);
+                setIsSongFormOpen(true);
+              }}
+              onDeleteSong={handleDeleteSong}
+              onLoadSamples={handleLoadSamples}
+            />
+          ) : activeTab === 'calendario' ? (
+            <CalendarTab
+              students={appData.students}
+              onSelectStudent={(id) => {
+                setSelectedStudentId(id);
+                setActiveTab('alunos');
+              }}
+            />
+          ) : (
+            <PaymentsTab students={appData.students} />
+          )}
+        </Layout>
+      )}
+
+      {/* Modais */}
+      <StudentFormModal
+        isOpen={isStudentFormOpen}
+        initialStudent={editingStudent}
+        onClose={() => {
+          setIsStudentFormOpen(false);
+          setEditingStudent(null);
+        }}
+        onSave={handleSaveStudent}
+      />
+
+      <SongFormModal
+        isOpen={isSongFormOpen}
+        initialSong={editingSong}
+        prefillTitle={songPrefill?.title}
+        prefillArtist={songPrefill?.artist}
+        availableRhythms={availableRhythms}
+        onClose={() => {
+          setIsSongFormOpen(false);
+          setEditingSong(null);
+          setSongPrefill(null);
+        }}
+        onSave={handleSaveSong}
+      />
+
+      {selectedStudent && (
+        <SongPickerModal
+          isOpen={songPickerState.isOpen}
+          title={
+            songPickerState.target === 'working'
+              ? 'Músicas do conteúdo da aula'
+              : 'Músicas para a próxima aula'
+          }
+          songs={appData.songs}
+          selectedIds={
+            songPickerState.target === 'working'
+              ? selectedStudent.workingSongIds
+              : selectedStudent.nextLessonSongIds
+          }
+          availableRhythms={availableRhythms}
+          onClose={() => setSongPickerState((prev) => ({ ...prev, isOpen: false }))}
+          onConfirm={handleConfirmSongPicker}
+          onCreateNewSong={() => {
+            const target = songPickerState.target;
+            setSongPickerState((prev) => ({ ...prev, isOpen: false }));
+            setEditingSong(null);
+            setSongPrefill({
+              title: '',
+              artist: '',
+              attachToStudentId: selectedStudent.id,
+              attachTarget: target,
+            });
+            setIsSongFormOpen(true);
+          }}
+        />
+      )}
+
+      <FirebaseConfigModal
+        isOpen={isFirebaseModalOpen}
+        onClose={() => setIsFirebaseModalOpen(false)}
+        onConfigured={(needsReload) => {
+          setIsFirebaseModalOpen(false);
+          setFirebaseReady(true);
+          if (needsReload) {
+            window.location.reload();
+          } else {
+            notify('Firebase configurado! Agora você já pode entrar com Google.');
+          }
+        }}
+      />
+
+      <AccountModal
+        isOpen={isAccountModalOpen}
+        user={user}
+        isLocalMode={isLocalMode}
+        isFirebaseReady={firebaseReady}
+        syncStatus={syncStatus}
+        appData={appData}
+        onClose={() => setIsAccountModalOpen(false)}
+        onGoogleLogin={handleGoogleLogin}
+        onOpenFirebaseConfig={() => setIsFirebaseModalOpen(true)}
+        onImportData={(imported) => {
+          persistData(imported || createEmptyAppData(), true);
+        }}
+        onLogout={handleLogout}
+        onNotify={notify}
+      />
+
+      {/* Toast flutuante */}
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] rounded-2xl bg-stone-900 text-white px-4 py-3 shadow-lg flex items-center gap-2.5 text-sm font-medium"
+        >
+          <CheckCircle2 className="w-4 h-4 text-amber-400 shrink-0" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
+    </>
+  );
+}
+
+export default App;
