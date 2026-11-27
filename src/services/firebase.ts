@@ -20,6 +20,15 @@ import type { FirebaseConfigData } from '../types';
 
 const FIREBASE_CONFIG_STORAGE_KEY = 'acorde_firebase_config_v1';
 
+const DEFAULT_FIREBASE_CONFIG: FirebaseConfigData = {
+  apiKey: 'AIzaSyA5W6GA88Pzpy4MYH8jqhOSr0AoED4X_Rw',
+  authDomain: 'acorde-aulas.firebaseapp.com',
+  projectId: 'acorde-aulas',
+  storageBucket: 'acorde-aulas.firebasestorage.app',
+  messagingSenderId: '542121080246',
+  appId: '1:542121080246:web:b0f694e1055b737acfbd17',
+};
+
 let cachedApp: FirebaseApp | null = null;
 let cachedAuth: Auth | null = null;
 let cachedDb: Firestore | null = null;
@@ -50,22 +59,24 @@ export function getStoredFirebaseConfig(): FirebaseConfigData | null {
 
   try {
     const raw = localStorage.getItem(FIREBASE_CONFIG_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<FirebaseConfigData>;
-    if (parsed.apiKey && parsed.authDomain && parsed.projectId && parsed.appId) {
-      return {
-        apiKey: String(parsed.apiKey).trim(),
-        authDomain: String(parsed.authDomain).trim(),
-        projectId: String(parsed.projectId).trim(),
-        storageBucket: parsed.storageBucket ? String(parsed.storageBucket).trim() : '',
-        messagingSenderId: parsed.messagingSenderId ? String(parsed.messagingSenderId).trim() : '',
-        appId: String(parsed.appId).trim(),
-      };
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<FirebaseConfigData>;
+      if (parsed.apiKey && parsed.authDomain && parsed.projectId && parsed.appId) {
+        return {
+          apiKey: String(parsed.apiKey).trim(),
+          authDomain: String(parsed.authDomain).trim(),
+          projectId: String(parsed.projectId).trim(),
+          storageBucket: parsed.storageBucket ? String(parsed.storageBucket).trim() : '',
+          messagingSenderId: parsed.messagingSenderId ? String(parsed.messagingSenderId).trim() : '',
+          appId: String(parsed.appId).trim(),
+        };
+      }
     }
-    return null;
   } catch {
-    return null;
+    // Ignora erro de localStorage e usa configuração padrão
   }
+
+  return DEFAULT_FIREBASE_CONFIG;
 }
 
 export function isEnvFirebaseConfig(): boolean {
