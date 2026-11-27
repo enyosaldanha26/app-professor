@@ -1,7 +1,22 @@
 import { useEffect, useState } from 'react';
-import { Check, UserPlus, X } from 'lucide-react';
-import type { DayOfWeek, InstrumentType, Student } from '../types';
-import { DAYS_OF_WEEK, DURATION_OPTIONS, INSTRUMENT_TYPES } from '../utils/date';
+import { Check, UserPlus, Users, X } from 'lucide-react';
+import type {
+  DayOfWeek,
+  FamilyRelation,
+  InstrumentType,
+  PaymentDefaults,
+  PaymentPlan,
+  Student,
+  StudentBilling,
+} from '../types';
+import {
+  DAYS_OF_WEEK,
+  DURATION_OPTIONS,
+  FAMILY_RELATIONS,
+  INSTRUMENT_TYPES,
+  PAYMENT_PLANS,
+  calculateDiscountedAmount,
+} from '../utils/date';
 
 export interface StudentFormValues {
   name: string;
@@ -10,11 +25,14 @@ export interface StudentFormValues {
   dayOfWeek: DayOfWeek;
   time: string;
   durationMinutes: number;
+  billing: StudentBilling;
 }
 
 interface StudentFormModalProps {
   isOpen: boolean;
   initialStudent?: Student | null;
+  paymentDefaults: PaymentDefaults;
+  existingGuardians: string[];
   onClose: () => void;
   onSave: (values: StudentFormValues, existingId?: string) => void;
 }
@@ -22,6 +40,8 @@ interface StudentFormModalProps {
 export function StudentFormModal({
   isOpen,
   initialStudent,
+  paymentDefaults,
+  existingGuardians,
   onClose,
   onSave,
 }: StudentFormModalProps) {
@@ -31,6 +51,13 @@ export function StudentFormModal({
   const [dayOfWeek, setDayOfWeek] = useState<DayOfWeek>('Quarta-feira');
   const [time, setTime] = useState('15:30');
   const [durationMinutes, setDurationMinutes] = useState<number>(40);
+
+  const [plan, setPlan] = useState<PaymentPlan>('Pacote Mensal');
+  const [baseAmountText, setBaseAmountText] = useState<string>('');
+  const [dueDayText, setDueDayText] = useState<string>('10');
+  const [guardianName, setGuardianName] = useState<string>('');
+  const [familyRelation, setFamilyRelation] = useState<FamilyRelation>('Individual');
+
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -46,6 +73,17 @@ export function StudentFormModal({
       setDayOfWeek(initialStudent.dayOfWeek);
       setTime(initialStudent.time || '15:30');
       setDurationMinutes(initialStudent.durationMinutes === 30 ? 30 : 40);
+
+      const currentPlan = initialStudent.billing?.plan || 'Pacote Mensal';
+      const currentBase =
+        typeof initialStudent.billing?.baseAmount === 'number'
+          ? initialStudent.billing.baseAmount
+          : paymentDefaults[currentPlan];
+      setPlan(currentPlan);
+      setBaseAmountText(String(currentBase));
+      setDueDayText(String(initialStudent.billing?.dueDay || 10));
+      setGuardianName(initialStudent.billing?.guardianName || '');
+      setFamilyRelation(initialStudent.billing?.familyRelation || 'Individual');
     } else {
       setName('');
       setAge('');
@@ -53,9 +91,16 @@ export function StudentFormModal({
       setDayOfWeek('Quarta-feira');
       setTime('15:30');
       setDurationMinutes(40);
+
+      const defaultPlan: PaymentPlan = 'Pacote Mensal';
+      setPlan(defaultPlan);
+      setBaseAmountText(String(paymentDefaults[defaultPlan]));
+      setDueDayText('10');
+      setGuardianName('');
+      setFamilyRelation('Individual');
     }
     setError(null);
-  }, [isOpen, initialStudent]);
+  }, [isOpen, initialStudent, paymentDefaults]);
 
   if (!isOpen) return null;
 
@@ -64,6 +109,11 @@ export function StudentFormModal({
     setLessonTypes((prev) =>
       prev.includes(type) ? prev.filter((item) => item !== type) : [...prev, type],
     );
+  };
+
+  const handleSelectPlan = (selectedPlan: PaymentPlan) => {
+    setPlan(selectedPlan);
+    setBaseAmountText(String(paymentDefaults[selectedPlan]));
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -78,6 +128,24 @@ export function StudentFormModal({
     }
 
     const parsedAge = age.trim() === '' ? '' : Math.max(1, Math.min(120, Number(age) || 0));
+    const parsedBase = Math.max(
+      0,
+      Number(baseAmountText.replace(',', '.')) || 0,
+    );
+    const existingDiscount = initialStudent?.billing?.discountPercent || 0;
+    const parsedDueDay = Math.max(1, Math.min(31, Math.round(Number(dueDayText) || 10)));
+
+    const billing: StudentBilling = {
+      plan,
+      baseAmount: parsedBase,
+      discountPercent: existingDiscount,
+      finalAmount: calculateDiscountedAmount(parsedBase, existingDiscount),
+      dueDay: parsedDueDay,
+      familyRelation,
+    };
+    if (guardianName.trim()) {
+      billing.guardianName = guardianName.trim();
+    }
 
     onSave(
       {
@@ -87,6 +155,7 @@ export function StudentFormModal({
         dayOfWeek,
         time: time || '15:00',
         durationMinutes,
+        billing,
       },
       initialStudent?.id,
     );
@@ -234,6 +303,119 @@ export function StudentFormModal({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Plano e Família */}
+          <div className="rounded-3xl bg-stone-50/90 border border-stone-200/80 p-4 space-y-3.5">
+            <div className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-amber-600" />
+              <p className="text-xs font-bold text-stone-800">
+                Plano e Família (Pagamento)
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+                Plano da aula
+              </label>
+              <div className="grid grid-cols-3 gap-1.5">
+                {PAYMENT_PLANS.map((item) => {
+                  const selected = plan === item;
+                  return (
+                    <button
+                      key={item}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => handleSelectPlan(item)}
+                      className={`min-h-[42px] px-2 py-1.5 rounded-2xl text-[11px] sm:text-xs font-semibold border transition text-center cursor-pointer ${
+                        selected
+                          ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                          : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  Valor padrão (R$)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={baseAmountText}
+                  onChange={(e) => setBaseAmountText(e.target.value)}
+                  className="w-full min-h-[44px] rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-base sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  Dia do vencimento
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={31}
+                  value={dueDayText}
+                  onChange={(e) => setDueDayText(e.target.value)}
+                  placeholder="10"
+                  className="w-full min-h-[44px] rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-base sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 mb-1">
+                Nome da mãe / pai / responsável (agrupa irmãos)
+              </label>
+              <input
+                type="text"
+                list="acorde-guardians-list"
+                value={guardianName}
+                onChange={(e) => setGuardianName(e.target.value)}
+                placeholder="Ex: Fernanda Silva"
+                className="w-full min-h-[44px] rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+              {existingGuardians.length > 0 && (
+                <datalist id="acorde-guardians-list">
+                  {existingGuardians.map((g) => (
+                    <option key={g} value={g} />
+                  ))}
+                </datalist>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+                Vínculo familiar
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {FAMILY_RELATIONS.map((rel) => {
+                  const selected = familyRelation === rel;
+                  return (
+                    <button
+                      key={rel}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setFamilyRelation(rel)}
+                      className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                        selected
+                          ? 'bg-stone-900 text-white border-stone-900'
+                          : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
+                      }`}
+                    >
+                      {rel}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 

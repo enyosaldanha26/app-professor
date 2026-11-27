@@ -1,7 +1,10 @@
 import type {
   DayOfWeek,
+  FamilyRelation,
   GuitarRole,
   InstrumentType,
+  PaymentDefaults,
+  PaymentPlan,
   Song,
   SongInstrument,
   SongLevel,
@@ -42,7 +45,9 @@ export const CHORD_COUNT_OPTIONS: Array<{ value: number; label: string }> = [
   { value: 4, label: '4' },
   { value: 5, label: '5' },
   { value: 6, label: '6' },
-  { value: 7, label: '7 ou mais' },
+  { value: 7, label: '7' },
+  { value: 8, label: '8' },
+  { value: 9, label: '9 ou mais' },
 ];
 
 export const SONG_PERFORMANCE_LEVELS: SongPerformance[] = [
@@ -51,9 +56,28 @@ export const SONG_PERFORMANCE_LEVELS: SongPerformance[] = [
   'Excelente',
 ];
 
-export const GUITAR_ROLES: GuitarRole[] = ['Base', 'Solo'];
+export const GUITAR_ROLES: GuitarRole[] = ['Base', 'Riff', 'Solo'];
 
 export const DURATION_OPTIONS = [30, 40];
+
+export const PAYMENT_PLANS: PaymentPlan[] = [
+  'Pacote Semestral',
+  'Pacote Mensal',
+  'Aula Individual',
+];
+
+export const FAMILY_RELATIONS: FamilyRelation[] = [
+  'Individual',
+  'Irmãos',
+  'Mãe e filho(a)',
+  'Pai e filho(a)',
+];
+
+export const DEFAULT_PAYMENT_VALUES: PaymentDefaults = {
+  'Pacote Semestral': 180,
+  'Pacote Mensal': 220,
+  'Aula Individual': 70,
+};
 
 export function getTodayLocalISO(): string {
   const now = new Date();
@@ -122,8 +146,79 @@ export function formatChordCountLabel(chordCount?: number | null): string {
   if (typeof chordCount !== 'number' || Number.isNaN(chordCount) || chordCount < 2) {
     return '';
   }
-  if (chordCount >= 7) return '7 ou mais acordes';
+  if (chordCount >= 9) return '9 ou mais acordes';
   return `${chordCount} acordes`;
+}
+
+export function formatCurrencyBRL(value: number): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  return new Intl.NumberFormat('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+  }).format(safe);
+}
+
+export function calculateDiscountedAmount(
+  baseAmount: number,
+  discountPercent: number,
+): number {
+  const safeBase = Number.isFinite(baseAmount) ? Math.max(0, baseAmount) : 0;
+  const safePct = Number.isFinite(discountPercent)
+    ? Math.max(0, Math.min(100, discountPercent))
+    : 0;
+  return Math.round(safeBase * (1 - safePct / 100) * 100) / 100;
+}
+
+export function getCurrentMonthKey(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  return `${year}-${month}`;
+}
+
+export function shiftMonthKey(monthKey: string, delta: number): string {
+  const [y, m] = monthKey.split('-').map(Number);
+  if (!y || !m) return getCurrentMonthKey();
+  const date = new Date(y, m - 1 + delta, 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function formatMonthLabelBR(monthKey: string): string {
+  const [y, m] = monthKey.split('-').map(Number);
+  const months = [
+    'Janeiro',
+    'Fevereiro',
+    'Março',
+    'Abril',
+    'Maio',
+    'Junho',
+    'Julho',
+    'Agosto',
+    'Setembro',
+    'Outubro',
+    'Novembro',
+    'Dezembro',
+  ];
+  if (!y || !m || m < 1 || m > 12) return monthKey;
+  return `${months[m - 1]} de ${y}`;
+}
+
+export function isPaymentOverdue(
+  monthKey: string,
+  dueDay: number | undefined,
+  isPaid: boolean,
+): boolean {
+  if (isPaid || typeof dueDay !== 'number' || Number.isNaN(dueDay) || dueDay < 1) {
+    return false;
+  }
+  const currentKey = getCurrentMonthKey();
+  if (monthKey < currentKey) return true;
+  if (monthKey > currentKey) return false;
+  const [y, m] = monthKey.split('-').map(Number);
+  if (!y || !m) return false;
+  const lastDay = new Date(y, m, 0).getDate();
+  const effectiveDueDay = Math.min(dueDay, lastDay);
+  return new Date().getDate() > effectiveDueDay;
 }
 
 export function getSongLevelStyles(level: SongLevel): string {

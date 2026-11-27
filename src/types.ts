@@ -13,11 +13,41 @@ export type ActiveTab = 'alunos' | 'musicas' | 'calendario' | 'pagamento';
 
 export type SongPerformance = 'Em desenvolvimento' | 'Satisfatória' | 'Excelente';
 
-export type GuitarRole = 'Base' | 'Solo';
+export type GuitarRole = 'Base' | 'Riff' | 'Solo';
 
 export type SongInstrument = 'Violão' | 'Guitarra';
 
 export type SongLevel = 'Fácil' | 'Intermediária' | 'Difícil';
+
+export type PaymentPlan = 'Pacote Semestral' | 'Pacote Mensal' | 'Aula Individual';
+
+export type FamilyRelation =
+  | 'Individual'
+  | 'Irmãos'
+  | 'Mãe e filho(a)'
+  | 'Pai e filho(a)';
+
+export interface PaymentDefaults {
+  'Pacote Semestral': number;
+  'Pacote Mensal': number;
+  'Aula Individual': number;
+}
+
+export interface StudentBilling {
+  plan?: PaymentPlan;
+  baseAmount?: number;
+  discountPercent?: number;
+  finalAmount?: number;
+  dueDay?: number; // 1..31
+  guardianName?: string;
+  familyRelation?: FamilyRelation;
+}
+
+export interface StudentPaymentRecord {
+  status: 'paid' | 'pending';
+  paidAt?: string; // YYYY-MM-DD
+  amountPaid?: number;
+}
 
 export interface Song {
   id: string;
@@ -25,9 +55,10 @@ export interface Song {
   title: string;
   artist: string;
   level: SongLevel;
-  chordCount?: number | null; // 2..6 ou 7 ("7 ou mais"), opcional e apenas Violão
+  chordCount?: number | null; // 2..8 ou 9 ("9 ou mais"), opcional e apenas Violão
   chords?: string;
   strumming?: string; // Batida (apenas Violão, opcional)
+  hasBarre?: boolean; // Música com pestana (apenas Violão, opcional)
   notes?: string;
   createdAt: string;
 }
@@ -70,6 +101,8 @@ export interface Student {
   nextLessonNotes: string;
   nextLessonNothingNew: boolean;
   history: LessonRecord[];
+  billing?: StudentBilling;
+  paymentRecords?: Record<string, StudentPaymentRecord>;
   createdAt: string;
   updatedAt: string;
 }
@@ -78,6 +111,7 @@ export interface AppData {
   students: Student[];
   songs: Song[];
   customRhythms: string[];
+  paymentDefaults: PaymentDefaults;
   updatedAt: string;
 }
 

@@ -471,6 +471,11 @@ export function StudentDetailView({
                             {formatChordCountLabel(song.chordCount)}
                           </span>
                         )}
+                        {song.hasBarre && (
+                          <span className="inline-flex items-center rounded-md bg-orange-100 border border-orange-200 px-2 py-0.5 text-[11px] font-bold text-orange-900">
+                            Pestana
+                          </span>
+                        )}
                         <span className="inline-flex items-center rounded-md bg-stone-200/70 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
                           Início: {formatDateBR(entry.startedAt)} ({formatWeeksLabel(entry.startedAt)})
                         </span>
@@ -687,6 +692,7 @@ export function StudentDetailView({
                               song.level,
                               song.strumming ? `Batida: ${song.strumming}` : '',
                               formatChordCountLabel(song.chordCount),
+                              song.hasBarre ? 'Pestana' : '',
                             ]
                               .filter(Boolean)
                               .join(' • ')}
@@ -854,6 +860,7 @@ export function StudentDetailView({
                                   song.level,
                                   song.strumming ? `Batida: ${song.strumming}` : '',
                                   formatChordCountLabel(song.chordCount),
+                                  song.hasBarre ? 'Pestana' : '',
                                 ]
                                   .filter(Boolean)
                                   .join(' • ')}

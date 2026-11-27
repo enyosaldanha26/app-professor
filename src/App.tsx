@@ -5,6 +5,7 @@ import type {
   ActiveTab,
   AppData,
   GuitarRole,
+  PaymentDefaults,
   Song,
   Student,
   StudentSongProgress,
@@ -189,6 +190,15 @@ export function App() {
     [appData.students, selectedStudentId],
   );
 
+  const existingGuardians = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of appData.students) {
+      const g = s.billing?.guardianName?.trim();
+      if (g) set.add(g);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [appData.students]);
+
   const handleGoogleLogin = async () => {
     setAuthError(null);
     setAuthLoading(true);
@@ -258,6 +268,7 @@ export function App() {
         nextLessonNotes: '',
         nextLessonNothingNew: false,
         history: [],
+        paymentRecords: {},
         createdAt: now,
         updatedAt: now,
       };
@@ -276,6 +287,17 @@ export function App() {
     );
     // Debounce na nuvem para digitação fluida em anotações; imediato em cliques de estado
     persistData({ ...appData, students: updatedStudents }, immediate);
+  };
+
+  const handleUpdateStudentsBatch = (updatedBatch: Student[]) => {
+    const map = new Map(updatedBatch.map((s) => [s.id, s]));
+    const updatedStudents = appData.students.map((s) => map.get(s.id) || s);
+    persistData({ ...appData, students: updatedStudents }, true);
+  };
+
+  const handleUpdatePaymentDefaults = (defaults: PaymentDefaults) => {
+    persistData({ ...appData, paymentDefaults: defaults }, true);
+    notify('Valores padrão de pagamento salvos!');
   };
 
   const handleDeleteStudent = (studentId: string) => {
@@ -386,6 +408,7 @@ export function App() {
         ...sample.students.filter((s) => !existingStudentIds.has(s.id)),
       ],
       customRhythms: appData.customRhythms,
+      paymentDefaults: appData.paymentDefaults,
       updatedAt: new Date().toISOString(),
     };
     persistData(merged, true);
@@ -461,7 +484,7 @@ export function App() {
       const filteredRoles: Record<string, GuitarRole> = {};
       for (const id of uniqueSelectedIds) {
         const role = roles[id];
-        if (role === 'Base' || role === 'Solo') {
+        if (role === 'Base' || role === 'Riff' || role === 'Solo') {
           filteredRoles[id] = role;
         }
       }
@@ -607,7 +630,18 @@ export function App() {
               }}
             />
           ) : (
-            <PaymentsTab students={appData.students} />
+            <PaymentsTab
+              students={appData.students}
+              paymentDefaults={appData.paymentDefaults}
+              onUpdateStudent={handleUpdateStudent}
+              onUpdateStudentsBatch={handleUpdateStudentsBatch}
+              onUpdatePaymentDefaults={handleUpdatePaymentDefaults}
+              onSelectStudent={(id) => {
+                setSelectedStudentId(id);
+                setActiveTab('alunos');
+              }}
+              onNotify={notify}
+            />
           )}
         </Layout>
       )}
@@ -616,6 +650,8 @@ export function App() {
       <StudentFormModal
         isOpen={isStudentFormOpen}
         initialStudent={editingStudent}
+        paymentDefaults={appData.paymentDefaults}
+        existingGuardians={existingGuardians}
         onClose={() => {
           setIsStudentFormOpen(false);
           setEditingStudent(null);

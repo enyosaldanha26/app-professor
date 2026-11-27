@@ -16,6 +16,7 @@ export interface SongFormValues {
   chordCount: number | null;
   chords: string;
   strumming: string;
+  hasBarre: boolean;
   notes: string;
 }
 
@@ -43,6 +44,7 @@ export function SongFormModal({
   const [chords, setChords] = useState('');
   const [strumming, setStrumming] = useState('');
   const [customStrumming, setCustomStrumming] = useState('');
+  const [hasBarre, setHasBarre] = useState(false);
   const [level, setLevel] = useState<SongLevel>('Fácil');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -57,7 +59,7 @@ export function SongFormModal({
       setArtist(initialSong.artist);
       setChordCount(
         typeof initialSong.chordCount === 'number' && initialSong.chordCount >= 2
-          ? Math.min(7, initialSong.chordCount)
+          ? Math.min(9, initialSong.chordCount)
           : null,
       );
       setChords(initialSong.chords || '');
@@ -74,6 +76,7 @@ export function SongFormModal({
         setCustomStrumming(savedStrumming);
       }
 
+      setHasBarre(Boolean(initialSong.hasBarre));
       setLevel(initialSong.level || 'Fácil');
       setNotes(initialSong.notes || '');
     } else {
@@ -84,6 +87,7 @@ export function SongFormModal({
       setChords('');
       setStrumming('');
       setCustomStrumming('');
+      setHasBarre(false);
       setLevel('Fácil');
       setNotes('');
     }
@@ -129,6 +133,7 @@ export function SongFormModal({
         chordCount: hasViolao ? chordCount : null,
         chords: hasViolao ? chords.trim() : '',
         strumming: hasViolao ? finalStrumming : '',
+        hasBarre: hasViolao ? hasBarre : false,
         notes: notes.trim(),
       },
       initialSong?.id,
@@ -314,6 +319,36 @@ export function SongFormModal({
                     className="mt-2.5 w-full min-h-[44px] rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
                   />
                 )}
+              </div>
+
+              {/* Música com pestana */}
+              <div className="pt-1">
+                <button
+                  type="button"
+                  aria-pressed={hasBarre}
+                  onClick={() => setHasBarre((prev) => !prev)}
+                  className={`w-full min-h-[46px] rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2 text-left transition cursor-pointer ${
+                    hasBarre
+                      ? 'bg-orange-100/90 border-orange-300 text-orange-950 shadow-2xs'
+                      : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
+                  }`}
+                >
+                  <div>
+                    <p className="text-xs font-bold">Música com pestana</p>
+                    <p className="text-[11px] text-stone-500">
+                      Marque se tiver acordes com pestana
+                    </p>
+                  </div>
+                  <div
+                    className={`w-6 h-6 rounded-full border flex items-center justify-center shrink-0 ${
+                      hasBarre
+                        ? 'bg-orange-600 border-orange-600 text-white'
+                        : 'bg-white border-stone-300 text-transparent'
+                    }`}
+                  >
+                    <Check className="w-3.5 h-3.5" strokeWidth={3} />
+                  </div>
+                </button>
               </div>
             </div>
           )}

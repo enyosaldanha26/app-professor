@@ -1,17 +1,27 @@
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import type {
   AppData,
+  FamilyRelation,
   GuitarRole,
   InstrumentType,
   LessonRecord,
+  PaymentDefaults,
+  PaymentPlan,
   Song,
   SongInstrument,
   SongLevel,
   SongPerformance,
   Student,
+  StudentBilling,
+  StudentPaymentRecord,
   StudentSongProgress,
 } from '../types';
-import { createId, getTodayLocalISO } from '../utils/date';
+import {
+  DEFAULT_PAYMENT_VALUES,
+  calculateDiscountedAmount,
+  createId,
+  getTodayLocalISO,
+} from '../utils/date';
 import { getFirebaseInstances } from './firebase';
 
 const APP_DATA_STORAGE_KEY = 'acorde_app_data_v1';
@@ -37,7 +47,44 @@ function isValidPerformance(value: unknown): value is SongPerformance {
 }
 
 function isValidGuitarRole(value: unknown): value is GuitarRole {
-  return value === 'Base' || value === 'Solo';
+  return value === 'Base' || value === 'Riff' || value === 'Solo';
+}
+
+function isValidPaymentPlan(value: unknown): value is PaymentPlan {
+  return (
+    value === 'Pacote Semestral' ||
+    value === 'Pacote Mensal' ||
+    value === 'Aula Individual'
+  );
+}
+
+function isValidFamilyRelation(value: unknown): value is FamilyRelation {
+  return (
+    value === 'Individual' ||
+    value === 'Irmãos' ||
+    value === 'Mãe e filho(a)' ||
+    value === 'Pai e filho(a)'
+  );
+}
+
+function normalizePaymentDefaults(raw?: Partial<PaymentDefaults> | null): PaymentDefaults {
+  const numOrDefault = (val: unknown, fallback: number): number =>
+    typeof val === 'number' && Number.isFinite(val) && val >= 0 ? val : fallback;
+
+  return {
+    'Pacote Semestral': numOrDefault(
+      raw?.['Pacote Semestral'],
+      DEFAULT_PAYMENT_VALUES['Pacote Semestral'],
+    ),
+    'Pacote Mensal': numOrDefault(
+      raw?.['Pacote Mensal'],
+      DEFAULT_PAYMENT_VALUES['Pacote Mensal'],
+    ),
+    'Aula Individual': numOrDefault(
+      raw?.['Aula Individual'],
+      DEFAULT_PAYMENT_VALUES['Aula Individual'],
+    ),
+  };
 }
 
 export function createEmptyAppData(): AppData {
@@ -45,6 +92,7 @@ export function createEmptyAppData(): AppData {
     students: [],
     songs: [],
     customRhythms: [],
+    paymentDefaults: { ...DEFAULT_PAYMENT_VALUES },
     updatedAt: '',
   };
 }
@@ -66,7 +114,7 @@ function normalizeSong(raw: Partial<Song> & { rhythm?: unknown }): Song {
     !Number.isNaN(raw.chordCount) &&
     raw.chordCount >= 2
   ) {
-    chordCount = Math.min(7, Math.round(raw.chordCount));
+    chordCount = Math.min(9, Math.round(raw.chordCount));
   }
 
   let strumming = '';
@@ -90,6 +138,7 @@ function normalizeSong(raw: Partial<Song> & { rhythm?: unknown }): Song {
     chordCount,
     chords: hasViolao && raw.chords ? String(raw.chords) : '',
     strumming,
+    hasBarre: hasViolao ? Boolean(raw.hasBarre) : false,
     notes: raw.notes ? String(raw.notes) : '',
     createdAt: raw.createdAt ? String(raw.createdAt) : new Date().toISOString(),
   };
@@ -175,7 +224,59 @@ function normalizeStudent(raw: Partial<Student>): Student {
     }
   }
 
-  return {
+  let billing: StudentBilling | undefined;
+  if (raw.billing && typeof raw.billing === 'object') {
+    const b = raw.billing;
+    const normalizedBilling: StudentBilling = {};
+    if (isValidPaymentPlan(b.plan)) normalizedBilling.plan = b.plan;
+    if (typeof b.baseAmount === 'number' && Number.isFinite(b.baseAmount) && b.baseAmount >= 0) {
+      normalizedBilling.baseAmount = b.baseAmount;
+    }
+    if (
+      typeof b.discountPercent === 'number' &&
+      Number.isFinite(b.discountPercent) &&
+      b.discountPercent >= 0
+    ) {
+      normalizedBilling.discountPercent = Math.min(100, b.discountPercent);
+    }
+    if (typeof b.finalAmount === 'number' && Number.isFinite(b.finalAmount) && b.finalAmount >= 0) {
+      normalizedBilling.finalAmount = b.finalAmount;
+    } else if (typeof normalizedBilling.baseAmount === 'number') {
+      normalizedBilling.finalAmount = calculateDiscountedAmount(
+        normalizedBilling.baseAmount,
+        normalizedBilling.discountPercent || 0,
+      );
+    }
+    if (typeof b.dueDay === 'number' && Number.isFinite(b.dueDay)) {
+      normalizedBilling.dueDay = Math.max(1, Math.min(31, Math.round(b.dueDay)));
+    }
+    if (b.guardianName && String(b.guardianName).trim()) {
+      normalizedBilling.guardianName = String(b.guardianName).trim();
+    }
+    if (isValidFamilyRelation(b.familyRelation)) {
+      normalizedBilling.familyRelation = b.familyRelation;
+    }
+    if (Object.keys(normalizedBilling).length > 0) {
+      billing = normalizedBilling;
+    }
+  }
+
+  const paymentRecords: Record<string, StudentPaymentRecord> = {};
+  if (raw.paymentRecords && typeof raw.paymentRecords === 'object') {
+    for (const [monthKey, rec] of Object.entries(raw.paymentRecords)) {
+      if (!rec || typeof rec !== 'object') continue;
+      const item: StudentPaymentRecord = {
+        status: rec.status === 'paid' ? 'paid' : 'pending',
+      };
+      if (rec.paidAt) item.paidAt = String(rec.paidAt);
+      if (typeof rec.amountPaid === 'number' && Number.isFinite(rec.amountPaid)) {
+        item.amountPaid = rec.amountPaid;
+      }
+      paymentRecords[monthKey] = item;
+    }
+  }
+
+  const normalizedStudent: Student = {
     id: String(raw.id || ''),
     name: String(raw.name || ''),
     age: typeof raw.age === 'number' && !Number.isNaN(raw.age) ? raw.age : '',
@@ -196,9 +297,16 @@ function normalizeStudent(raw: Partial<Student>): Student {
     nextLessonNotes: String(raw.nextLessonNotes || ''),
     nextLessonNothingNew: Boolean(raw.nextLessonNothingNew),
     history: Array.isArray(raw.history) ? raw.history.map(normalizeHistoryRecord) : [],
+    paymentRecords,
     createdAt: raw.createdAt ? String(raw.createdAt) : new Date().toISOString(),
     updatedAt: raw.updatedAt ? String(raw.updatedAt) : new Date().toISOString(),
   };
+
+  if (billing) {
+    normalizedStudent.billing = billing;
+  }
+
+  return normalizedStudent;
 }
 
 export function normalizeAppData(raw: unknown): AppData {
@@ -212,6 +320,7 @@ export function normalizeAppData(raw: unknown): AppData {
     customRhythms: Array.isArray(obj.customRhythms)
       ? obj.customRhythms.map(String).filter(Boolean)
       : [],
+    paymentDefaults: normalizePaymentDefaults(obj.paymentDefaults),
     updatedAt: obj.updatedAt ? String(obj.updatedAt) : '',
   };
 }

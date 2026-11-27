@@ -1,5 +1,5 @@
 import type { AppData, Song, Student } from '../types';
-import { getTodayLocalISO } from '../utils/date';
+import { DEFAULT_PAYMENT_VALUES, getTodayLocalISO } from '../utils/date';
 
 export function getSampleData(): AppData {
   const now = new Date().toISOString();
@@ -15,6 +15,7 @@ export function getSampleData(): AppData {
       chordCount: 4,
       chords: 'G, D, Em, C',
       strumming: 'Pop rock',
+      hasBarre: false,
       notes: 'Boa para trabalhar troca de acordes e levada constante.',
       createdAt: now,
     },
@@ -27,7 +28,8 @@ export function getSampleData(): AppData {
       chordCount: 4,
       chords: 'C, Am, Bm, Em',
       strumming: 'Pop rock',
-      notes: 'Atenção na pestana opcional do Bm ou adaptação simplificada.',
+      hasBarre: true,
+      notes: 'Atenção na pestana do Bm ou adaptação simplificada.',
       createdAt: now,
     },
     {
@@ -39,6 +41,7 @@ export function getSampleData(): AppData {
       chordCount: 3,
       chords: 'G, C, D7',
       strumming: 'Circular',
+      hasBarre: false,
       notes: 'Ótima para iniciantes praticarem mudança entre 3 acordes.',
       createdAt: now,
     },
@@ -71,6 +74,16 @@ export function getSampleData(): AppData {
       nextLessonNotes: 'Trazer cifra simplificada e metrônomo em 85 BPM.',
       nextLessonNothingNew: false,
       history: [],
+      billing: {
+        plan: 'Pacote Mensal',
+        baseAmount: DEFAULT_PAYMENT_VALUES['Pacote Mensal'],
+        discountPercent: 0,
+        finalAmount: DEFAULT_PAYMENT_VALUES['Pacote Mensal'],
+        dueDay: 10,
+        guardianName: 'Carla Almeida',
+        familyRelation: 'Individual',
+      },
+      paymentRecords: {},
       createdAt: now,
       updatedAt: now,
     },
@@ -99,6 +112,16 @@ export function getSampleData(): AppData {
       nextLessonNotes: 'Levar chocalho e jogo de memória das notas.',
       nextLessonNothingNew: false,
       history: [],
+      billing: {
+        plan: 'Pacote Semestral',
+        baseAmount: DEFAULT_PAYMENT_VALUES['Pacote Semestral'],
+        discountPercent: 10,
+        finalAmount: 162,
+        dueDay: 10,
+        guardianName: 'Fernanda Martins',
+        familyRelation: 'Mãe e filho(a)',
+      },
+      paymentRecords: {},
       createdAt: now,
       updatedAt: now,
     },
@@ -108,6 +131,7 @@ export function getSampleData(): AppData {
     students,
     songs,
     customRhythms: [],
+    paymentDefaults: { ...DEFAULT_PAYMENT_VALUES },
     updatedAt: now,
   };
 }

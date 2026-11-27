@@ -205,6 +205,7 @@ export function StudentProfileModal({
                                 song.level,
                                 song.strumming ? `Batida: ${song.strumming}` : '',
                                 formatChordCountLabel(song.chordCount),
+                                song.hasBarre ? 'Pestana' : '',
                               ]
                                 .filter(Boolean)
                                 .join(' • ')}

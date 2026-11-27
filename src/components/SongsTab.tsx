@@ -1,10 +1,13 @@
 import { useMemo, useState } from 'react';
 import {
   ArrowUpDown,
+  ChevronDown,
+  ChevronUp,
   Edit3,
   Music,
   Plus,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Users,
@@ -32,7 +35,8 @@ interface SongsTabProps {
 
 type InstrumentFilter = 'all' | SongInstrument;
 type LevelFilter = 'all' | SongLevel;
-type ChordFilter = 'all' | '2' | '3' | '4' | '5' | '6' | '7plus';
+type ChordFilter = 'all' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9plus';
+type BarreFilter = 'all' | 'with' | 'without';
 type SortOption = 'recent' | 'chordsAsc' | 'alpha';
 
 const STANDARD_STRUMMING_SET = new Set(
@@ -48,10 +52,12 @@ export function SongsTab({
   onLoadSamples,
 }: SongsTabProps) {
   const [search, setSearch] = useState('');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [instrumentFilter, setInstrumentFilter] = useState<InstrumentFilter>('all');
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('all');
   const [strummingFilter, setStrummingFilter] = useState<string>('all');
   const [chordFilter, setChordFilter] = useState<ChordFilter>('all');
+  const [barreFilter, setBarreFilter] = useState<BarreFilter>('all');
   const [sortBy, setSortBy] = useState<SortOption>('recent');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -73,7 +79,7 @@ export function SongsTab({
     const query = search.trim().toLowerCase();
     const list = songs.filter((song) => {
       if (query) {
-        const hay = `${song.title} ${song.artist} ${song.instruments.join(' ')} ${song.level} ${song.strumming || ''} ${song.chords || ''}`.toLowerCase();
+        const hay = `${song.title} ${song.artist} ${song.instruments.join(' ')} ${song.level} ${song.strumming || ''} ${song.chords || ''} ${song.hasBarre ? 'pestana' : ''}`.toLowerCase();
         if (!hay.includes(query)) return false;
       }
 
@@ -103,12 +109,15 @@ export function SongsTab({
         if (chordFilter !== 'all') {
           const count = song.chordCount;
           if (typeof count !== 'number') return false;
-          if (chordFilter === '7plus') {
-            if (count < 7) return false;
+          if (chordFilter === '9plus') {
+            if (count < 9) return false;
           } else if (count !== Number(chordFilter)) {
             return false;
           }
         }
+
+        if (barreFilter === 'with' && !song.hasBarre) return false;
+        if (barreFilter === 'without' && song.hasBarre) return false;
       }
 
       return true;
@@ -127,14 +136,34 @@ export function SongsTab({
       sorted.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     }
     return sorted;
-  }, [songs, search, instrumentFilter, levelFilter, strummingFilter, chordFilter, sortBy]);
+  }, [
+    songs,
+    search,
+    instrumentFilter,
+    levelFilter,
+    strummingFilter,
+    chordFilter,
+    barreFilter,
+    sortBy,
+  ]);
 
-  const hasActiveFilters =
-    search.trim() !== '' ||
-    instrumentFilter !== 'all' ||
-    levelFilter !== 'all' ||
-    strummingFilter !== 'all' ||
-    chordFilter !== 'all';
+  const activeFilterCount =
+    (instrumentFilter !== 'all' ? 1 : 0) +
+    (levelFilter !== 'all' ? 1 : 0) +
+    (strummingFilter !== 'all' ? 1 : 0) +
+    (chordFilter !== 'all' ? 1 : 0) +
+    (barreFilter !== 'all' ? 1 : 0);
+
+  const hasActiveFilters = search.trim() !== '' || activeFilterCount > 0;
+
+  const clearFilters = () => {
+    setSearch('');
+    setInstrumentFilter('all');
+    setLevelFilter('all');
+    setStrummingFilter('all');
+    setChordFilter('all');
+    setBarreFilter('all');
+  };
 
   return (
     <div className="space-y-4">
@@ -159,20 +188,44 @@ export function SongsTab({
         </button>
       </div>
 
-      {/* Busca e Filtros */}
+      {/* Busca, Ordenação e Menu Retrátil de Filtros */}
       {songs.length > 0 && (
-        <div className="bg-white rounded-3xl border border-stone-200/80 p-3.5 space-y-3 shadow-2xs">
-          <div className="flex flex-col sm:flex-row gap-2.5">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Buscar por nome, artista, batida ou acorde..."
-                className="w-full min-h-[44px] pl-10 pr-3.5 rounded-2xl border border-stone-200 bg-stone-50 focus:bg-white text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
-              />
-            </div>
+        <div className="bg-white rounded-3xl border border-stone-200/80 p-3.5 space-y-2.5 shadow-2xs">
+          <div className="relative">
+            <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar por nome, artista, batida ou acorde..."
+              className="w-full min-h-[44px] pl-10 pr-3.5 rounded-2xl border border-stone-200 bg-stone-50 focus:bg-white text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              aria-expanded={filtersOpen}
+              onClick={() => setFiltersOpen((prev) => !prev)}
+              className={`min-h-[42px] rounded-2xl border px-3.5 py-2 text-xs font-bold inline-flex items-center gap-2 transition cursor-pointer ${
+                filtersOpen || activeFilterCount > 0
+                  ? 'bg-amber-50 border-amber-300 text-amber-900'
+                  : 'bg-stone-50 border-stone-200 text-stone-700 hover:bg-stone-100'
+              }`}
+            >
+              <SlidersHorizontal className="w-4 h-4 text-amber-600" />
+              <span>Filtros</span>
+              {activeFilterCount > 0 && (
+                <span className="rounded-full bg-amber-600 text-white text-[10px] font-extrabold px-1.5 py-0.5 leading-none">
+                  {activeFilterCount}
+                </span>
+              )}
+              {filtersOpen ? (
+                <ChevronUp className="w-4 h-4 text-stone-500" />
+              ) : (
+                <ChevronDown className="w-4 h-4 text-stone-500" />
+              )}
+            </button>
 
             <div className="flex items-center gap-2">
               <ArrowUpDown className="w-4 h-4 text-stone-400 shrink-0 hidden sm:block" />
@@ -180,7 +233,7 @@ export function SongsTab({
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as SortOption)}
                 aria-label="Ordenar músicas"
-                className="w-full sm:w-auto min-h-[44px] rounded-2xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm font-medium text-stone-700 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                className="min-h-[42px] rounded-2xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs sm:text-sm font-medium text-stone-700 focus:outline-none focus:ring-2 focus:ring-amber-500"
               >
                 <option value="recent">Mais recentes</option>
                 <option value="chordsAsc">Menos acordes</option>
@@ -189,155 +242,216 @@ export function SongsTab({
             </div>
           </div>
 
-          {/* Filtro por Instrumento & Nível */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-1.5">
-                Instrumento
-              </p>
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                <button
-                  type="button"
-                  onClick={() => setInstrumentFilter('all')}
-                  className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
-                    instrumentFilter === 'all'
-                      ? 'bg-stone-900 text-white border-stone-900'
-                      : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
-                  }`}
-                >
-                  Todos
-                </button>
-                {SONG_INSTRUMENTS.map((inst) => (
-                  <button
-                    key={inst}
-                    type="button"
-                    onClick={() => {
-                      setInstrumentFilter(inst);
-                      if (inst === 'Guitarra') {
-                        setStrummingFilter('all');
-                        setChordFilter('all');
-                      }
-                    }}
-                    className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
-                      instrumentFilter === inst
-                        ? inst === 'Guitarra'
-                          ? 'bg-indigo-600 text-white border-indigo-600'
-                          : 'bg-amber-600 text-white border-amber-600'
-                        : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
-                    }`}
-                  >
-                    {inst}
-                  </button>
-                ))}
-              </div>
+          {!filtersOpen && activeFilterCount > 0 && (
+            <div className="flex items-center justify-between gap-2 rounded-2xl bg-amber-50/70 border border-amber-200/70 px-3 py-2 text-xs">
+              <span className="font-semibold text-amber-900 truncate">
+                Filtros ativos ({activeFilterCount})
+              </span>
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="font-bold text-amber-700 hover:text-amber-900 cursor-pointer shrink-0"
+              >
+                Limpar
+              </button>
             </div>
+          )}
 
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-1.5">
-                Nível da música
-              </p>
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                <button
-                  type="button"
-                  onClick={() => setLevelFilter('all')}
-                  className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
-                    levelFilter === 'all'
-                      ? 'bg-stone-900 text-white border-stone-900'
-                      : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
-                  }`}
-                >
-                  Todos
-                </button>
-                {SONG_LEVELS.map((lvl) => (
-                  <button
-                    key={lvl}
-                    type="button"
-                    onClick={() => setLevelFilter(lvl)}
-                    className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
-                      levelFilter === lvl
-                        ? 'bg-amber-600 text-white border-amber-600'
-                        : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
-                    }`}
-                  >
-                    {lvl}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Filtros de Violão: Batida & Acordes */}
-          {instrumentFilter !== 'Guitarra' && (
-            <div className="space-y-2.5 pt-1 border-t border-stone-100">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-1.5">
-                  Batida (Violão)
-                </p>
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                  <button
-                    type="button"
-                    onClick={() => setStrummingFilter('all')}
-                    className={`min-h-[32px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
-                      strummingFilter === 'all'
-                        ? 'bg-stone-900 text-white border-stone-900'
-                        : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
-                    }`}
-                  >
-                    Todas
-                  </button>
-                  {STRUMMING_PATTERNS.map((pattern) => (
+          {/* Menu retrátil de Filtros */}
+          {filtersOpen && (
+            <div className="pt-2.5 border-t border-stone-100 space-y-3">
+              {/* Filtro por Instrumento & Nível */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-1.5">
+                    Instrumento
+                  </p>
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                     <button
-                      key={pattern}
                       type="button"
-                      onClick={() => setStrummingFilter(pattern)}
-                      className={`min-h-[32px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
-                        strummingFilter === pattern
-                          ? 'bg-amber-600 text-white border-amber-600'
+                      onClick={() => setInstrumentFilter('all')}
+                      className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
+                        instrumentFilter === 'all'
+                          ? 'bg-stone-900 text-white border-stone-900'
                           : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
                       }`}
                     >
-                      {pattern}
+                      Todos
                     </button>
-                  ))}
+                    {SONG_INSTRUMENTS.map((inst) => (
+                      <button
+                        key={inst}
+                        type="button"
+                        onClick={() => {
+                          setInstrumentFilter(inst);
+                          if (inst === 'Guitarra') {
+                            setStrummingFilter('all');
+                            setChordFilter('all');
+                            setBarreFilter('all');
+                          }
+                        }}
+                        className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
+                          instrumentFilter === inst
+                            ? inst === 'Guitarra'
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'bg-amber-600 text-white border-amber-600'
+                            : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+                        }`}
+                      >
+                        {inst}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-1.5">
+                    Nível da música
+                  </p>
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                    <button
+                      type="button"
+                      onClick={() => setLevelFilter('all')}
+                      className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
+                        levelFilter === 'all'
+                          ? 'bg-stone-900 text-white border-stone-900'
+                          : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+                      }`}
+                    >
+                      Todos
+                    </button>
+                    {SONG_LEVELS.map((lvl) => (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => setLevelFilter(lvl)}
+                        className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
+                          levelFilter === lvl
+                            ? 'bg-amber-600 text-white border-amber-600'
+                            : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+                        }`}
+                      >
+                        {lvl}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-1.5">
-                  Acordes (Violão)
-                </p>
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                  <button
-                    type="button"
-                    onClick={() => setChordFilter('all')}
-                    className={`min-h-[32px] px-3 py-1 rounded-xl text-xs font-semibold border shrink-0 transition cursor-pointer ${
-                      chordFilter === 'all'
-                        ? 'bg-amber-100 text-amber-900 border-amber-300'
-                        : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50'
-                    }`}
-                  >
-                    Todos
-                  </button>
-                  {CHORD_COUNT_OPTIONS.map((opt) => {
-                    const key: ChordFilter =
-                      opt.value === 7 ? '7plus' : (String(opt.value) as ChordFilter);
-                    return (
+              {/* Filtros de Violão: Batida, Acordes e Pestana */}
+              {instrumentFilter !== 'Guitarra' && (
+                <div className="space-y-2.5 pt-2 border-t border-stone-100">
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-1.5">
+                      Batida (Violão)
+                    </p>
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                       <button
-                        key={key}
                         type="button"
-                        onClick={() => setChordFilter(key)}
+                        onClick={() => setStrummingFilter('all')}
+                        className={`min-h-[32px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
+                          strummingFilter === 'all'
+                            ? 'bg-stone-900 text-white border-stone-900'
+                            : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+                        }`}
+                      >
+                        Todas
+                      </button>
+                      {STRUMMING_PATTERNS.map((pattern) => (
+                        <button
+                          key={pattern}
+                          type="button"
+                          onClick={() => setStrummingFilter(pattern)}
+                          className={`min-h-[32px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
+                            strummingFilter === pattern
+                              ? 'bg-amber-600 text-white border-amber-600'
+                              : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+                          }`}
+                        >
+                          {pattern}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-1.5">
+                      Acordes (Violão)
+                    </p>
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                      <button
+                        type="button"
+                        onClick={() => setChordFilter('all')}
                         className={`min-h-[32px] px-3 py-1 rounded-xl text-xs font-semibold border shrink-0 transition cursor-pointer ${
-                          chordFilter === key
+                          chordFilter === 'all'
                             ? 'bg-amber-100 text-amber-900 border-amber-300'
                             : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50'
                         }`}
                       >
-                        {opt.label}
+                        Todos
                       </button>
-                    );
-                  })}
+                      {CHORD_COUNT_OPTIONS.map((opt) => {
+                        const key: ChordFilter =
+                          opt.value === 9 ? '9plus' : (String(opt.value) as ChordFilter);
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => setChordFilter(key)}
+                            className={`min-h-[32px] px-3 py-1 rounded-xl text-xs font-semibold border shrink-0 transition cursor-pointer ${
+                              chordFilter === key
+                                ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-1.5">
+                      Pestana (Violão)
+                    </p>
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                      {(
+                        [
+                          ['all', 'Todas'],
+                          ['with', 'Com pestana'],
+                          ['without', 'Sem pestana'],
+                        ] as Array<[BarreFilter, string]>
+                      ).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setBarreFilter(key)}
+                          className={`min-h-[32px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
+                            barreFilter === key
+                              ? 'bg-orange-100 text-orange-900 border-orange-300'
+                              : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
-              </div>
+              )}
+
+              {activeFilterCount > 0 && (
+                <div className="flex justify-end pt-1">
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className="text-xs font-semibold text-amber-700 hover:text-amber-900 cursor-pointer"
+                  >
+                    Limpar filtros
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -383,13 +497,7 @@ export function SongsTab({
           {hasActiveFilters && (
             <button
               type="button"
-              onClick={() => {
-                setSearch('');
-                setInstrumentFilter('all');
-                setLevelFilter('all');
-                setStrummingFilter('all');
-                setChordFilter('all');
-              }}
+              onClick={clearFilters}
               className="rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-semibold px-4 py-2 cursor-pointer"
             >
               Limpar filtros
@@ -460,6 +568,11 @@ export function SongsTab({
                     {chordLabel && (
                       <span className="inline-flex items-center rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
                         {chordLabel}
+                      </span>
+                    )}
+                    {song.hasBarre && (
+                      <span className="inline-flex items-center rounded-full bg-orange-100 border border-orange-200 px-2.5 py-0.5 text-[11px] font-bold text-orange-900">
+                        Pestana
                       </span>
                     )}
                     {usedCount > 0 && (

@@ -1,69 +1,890 @@
-import { CheckCircle2, Clock3, Users, Wallet } from 'lucide-react';
-import type { Student } from '../types';
+import { useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  Calculator,
+  Calendar,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Edit3,
+  Settings2,
+  Users,
+  Wallet,
+} from 'lucide-react';
+import type {
+  FamilyRelation,
+  PaymentDefaults,
+  PaymentPlan,
+  Student,
+  StudentBilling,
+  StudentPaymentRecord,
+} from '../types';
+import {
+  PAYMENT_PLANS,
+  calculateDiscountedAmount,
+  formatCurrencyBRL,
+  formatDateBR,
+  formatMonthLabelBR,
+  getCurrentMonthKey,
+  getTodayLocalISO,
+  isPaymentOverdue,
+  shiftMonthKey,
+} from '../utils/date';
+import { DiscountCalculatorModal } from './DiscountCalculatorModal';
+import { PaymentDefaultsModal } from './PaymentDefaultsModal';
+import { StudentBillingModal } from './StudentBillingModal';
 
 interface PaymentsTabProps {
   students: Student[];
+  paymentDefaults: PaymentDefaults;
+  onUpdateStudent: (updated: Student, immediate?: boolean) => void;
+  onUpdateStudentsBatch: (updatedStudents: Student[]) => void;
+  onUpdatePaymentDefaults: (defaults: PaymentDefaults) => void;
+  onSelectStudent: (studentId: string) => void;
+  onNotify: (message: string) => void;
 }
 
-export function PaymentsTab({ students }: PaymentsTabProps) {
+type StatusFilter = 'all' | 'pending' | 'overdue' | 'paid';
+type PlanFilter = 'all' | PaymentPlan;
+
+interface ResolvedStudentBilling {
+  student: Student;
+  plan: PaymentPlan;
+  baseAmount: number;
+  discountPercent: number;
+  finalAmount: number;
+  dueDay: number;
+  guardianName: string;
+  familyRelation: FamilyRelation;
+  isPaid: boolean;
+  paidAt?: string;
+  effectivePaidAmount: number;
+  isOverdue: boolean;
+}
+
+interface BillingGroup {
+  key: string;
+  guardianName: string;
+  members: ResolvedStudentBilling[];
+}
+
+function getPlanBadgeClass(plan: PaymentPlan): string {
+  switch (plan) {
+    case 'Pacote Semestral':
+      return 'bg-indigo-100 text-indigo-800 border-indigo-200';
+    case 'Pacote Mensal':
+      return 'bg-amber-100 text-amber-800 border-amber-200';
+    case 'Aula Individual':
+      return 'bg-teal-100 text-teal-800 border-teal-200';
+  }
+}
+
+export function PaymentsTab({
+  students,
+  paymentDefaults,
+  onUpdateStudent,
+  onUpdateStudentsBatch,
+  onUpdatePaymentDefaults,
+  onSelectStudent,
+  onNotify,
+}: PaymentsTabProps) {
+  const [monthKey, setMonthKey] = useState<string>(() => getCurrentMonthKey());
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [planFilter, setPlanFilter] = useState<PlanFilter>('all');
+
+  const [isDefaultsOpen, setIsDefaultsOpen] = useState(false);
+  const [calculatorStudentId, setCalculatorStudentId] = useState<string | null | undefined>(
+    undefined,
+  );
+  const [editingBillingStudentId, setEditingBillingStudentId] = useState<string | null>(
+    null,
+  );
+
+  const currentMonthKey = getCurrentMonthKey();
+
+  const existingGuardians = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of students) {
+      const g = s.billing?.guardianName?.trim();
+      if (g) set.add(g);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [students]);
+
+  const resolvedList = useMemo<ResolvedStudentBilling[]>(() => {
+    return students
+      .map((student) => {
+        const plan = student.billing?.plan || 'Pacote Mensal';
+        const baseAmount =
+          typeof student.billing?.baseAmount === 'number'
+            ? student.billing.baseAmount
+            : paymentDefaults[plan];
+        const discountPercent = student.billing?.discountPercent ?? 0;
+        const finalAmount =
+          typeof student.billing?.finalAmount === 'number'
+            ? student.billing.finalAmount
+            : calculateDiscountedAmount(baseAmount, discountPercent);
+        const dueDay = student.billing?.dueDay || 10;
+        const guardianName = (student.billing?.guardianName || '').trim();
+        const familyRelation = student.billing?.familyRelation || 'Individual';
+
+        const record = student.paymentRecords?.[monthKey];
+        const isPaid = record?.status === 'paid';
+        const effectivePaidAmount =
+          isPaid && typeof record?.amountPaid === 'number'
+            ? record.amountPaid
+            : finalAmount;
+        const isOverdue = isPaymentOverdue(monthKey, dueDay, isPaid);
+
+        return {
+          student,
+          plan,
+          baseAmount,
+          discountPercent,
+          finalAmount,
+          dueDay,
+          guardianName,
+          familyRelation,
+          isPaid,
+          paidAt: record?.paidAt,
+          effectivePaidAmount,
+          isOverdue,
+        };
+      })
+      .sort((a, b) => a.student.name.localeCompare(b.student.name));
+  }, [students, paymentDefaults, monthKey]);
+
+  const summary = useMemo(() => {
+    let totalExpected = 0;
+    let totalReceived = 0;
+    let totalPending = 0;
+    let overdueCount = 0;
+
+    for (const item of resolvedList) {
+      totalExpected += item.finalAmount;
+      if (item.isPaid) {
+        totalReceived += item.effectivePaidAmount;
+      } else {
+        totalPending += item.finalAmount;
+        if (item.isOverdue) overdueCount += 1;
+      }
+    }
+
+    const percent =
+      totalExpected > 0 ? Math.min(100, Math.round((totalReceived / totalExpected) * 100)) : 0;
+
+    return {
+      totalExpected,
+      totalReceived,
+      totalPending,
+      overdueCount,
+      percent,
+    };
+  }, [resolvedList]);
+
+  const filteredList = useMemo(() => {
+    return resolvedList.filter((item) => {
+      if (planFilter !== 'all' && item.plan !== planFilter) return false;
+      if (statusFilter === 'paid' && !item.isPaid) return false;
+      if (statusFilter === 'pending' && item.isPaid) return false;
+      if (statusFilter === 'overdue' && !item.isOverdue) return false;
+      return true;
+    });
+  }, [resolvedList, planFilter, statusFilter]);
+
+  const groupedEntries = useMemo<BillingGroup[]>(() => {
+    const guardianBuckets = new Map<string, ResolvedStudentBilling[]>();
+    for (const item of filteredList) {
+      const key = item.guardianName.toLowerCase();
+      if (!key) continue;
+      const bucket = guardianBuckets.get(key) || [];
+      bucket.push(item);
+      guardianBuckets.set(key, bucket);
+    }
+
+    const visitedGroupKeys = new Set<string>();
+    const result: BillingGroup[] = [];
+
+    for (const item of filteredList) {
+      const key = item.guardianName.toLowerCase();
+      const bucket = key ? guardianBuckets.get(key) : undefined;
+      if (key && bucket && bucket.length >= 2) {
+        if (visitedGroupKeys.has(key)) continue;
+        visitedGroupKeys.add(key);
+        result.push({
+          key: `fam_${key}`,
+          guardianName: bucket[0].guardianName,
+          members: bucket,
+        });
+      } else {
+        result.push({
+          key: `stu_${item.student.id}`,
+          guardianName: item.guardianName,
+          members: [item],
+        });
+      }
+    }
+
+    return result;
+  }, [filteredList]);
+
+  const editingStudent = useMemo(
+    () => students.find((s) => s.id === editingBillingStudentId) || null,
+    [students, editingBillingStudentId],
+  );
+
+  const toggleStudentPaid = (item: ResolvedStudentBilling) => {
+    const nextRecords = { ...(item.student.paymentRecords || {}) };
+    const nextRecord: StudentPaymentRecord = item.isPaid
+      ? { status: 'pending' }
+      : {
+          status: 'paid',
+          paidAt: getTodayLocalISO(),
+          amountPaid: item.finalAmount,
+        };
+    nextRecords[monthKey] = nextRecord;
+
+    onUpdateStudent(
+      {
+        ...item.student,
+        paymentRecords: nextRecords,
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+    onNotify(
+      item.isPaid
+        ? `${item.student.name} marcado como pendente.`
+        : `Pagamento de ${item.student.name} registrado!`,
+    );
+  };
+
+  const toggleFamilyPaid = (group: BillingGroup) => {
+    const allPaid = group.members.every((m) => m.isPaid);
+    const today = getTodayLocalISO();
+    const now = new Date().toISOString();
+
+    const updated = group.members.map((item) => {
+      const nextRecords = { ...(item.student.paymentRecords || {}) };
+      nextRecords[monthKey] = allPaid
+        ? { status: 'pending' }
+        : { status: 'paid', paidAt: today, amountPaid: item.finalAmount };
+      return {
+        ...item.student,
+        paymentRecords: nextRecords,
+        updatedAt: now,
+      };
+    });
+
+    onUpdateStudentsBatch(updated);
+    onNotify(
+      allPaid
+        ? `Família ${group.guardianName} marcada como pendente.`
+        : `Pagamento da família ${group.guardianName} registrado!`,
+    );
+  };
+
+  const handleSaveBilling = (studentId: string, billing: StudentBilling) => {
+    const target = students.find((s) => s.id === studentId);
+    if (!target) return;
+    onUpdateStudent(
+      {
+        ...target,
+        billing,
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+    setEditingBillingStudentId(null);
+    onNotify(`Cobrança de ${target.name} atualizada!`);
+  };
+
+  const handleApplyCalculatorDiscount = (
+    studentId: string,
+    baseAmount: number,
+    discountPercent: number,
+    finalAmount: number,
+  ) => {
+    const target = students.find((s) => s.id === studentId);
+    if (!target) return;
+    const plan = target.billing?.plan || 'Pacote Mensal';
+    const nextBilling: StudentBilling = {
+      ...(target.billing || {}),
+      plan,
+      baseAmount,
+      discountPercent,
+      finalAmount,
+      dueDay: target.billing?.dueDay || 10,
+      familyRelation: target.billing?.familyRelation || 'Individual',
+    };
+    onUpdateStudent(
+      {
+        ...target,
+        billing: nextBilling,
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+    setCalculatorStudentId(undefined);
+    onNotify(`Desconto de ${discountPercent}% aplicado em ${target.name}!`);
+  };
+
+  const copyReminder = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      onNotify('Lembrete copiado! Só colar no WhatsApp.');
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = text;
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand('copy');
+      document.body.removeChild(area);
+      onNotify('Lembrete copiado! Só colar no WhatsApp.');
+    }
+  };
+
+  const buildFamilyReminder = (group: BillingGroup) => {
+    const monthLabel = formatMonthLabelBR(monthKey);
+    const names = group.members.map((m) => m.student.name).join(' e ');
+    const total = group.members.reduce((acc, m) => acc + m.finalAmount, 0);
+    const minDueDay = Math.min(...group.members.map((m) => m.dueDay));
+    return `Olá, ${group.guardianName}! Tudo bem? Passando para lembrar da mensalidade das aulas de música (${names}) referente a ${monthLabel}, no valor total de ${formatCurrencyBRL(total)}, com vencimento dia ${minDueDay}. Obrigado!`;
+  };
+
+  const buildStudentReminder = (item: ResolvedStudentBilling) => {
+    const monthLabel = formatMonthLabelBR(monthKey);
+    const greeting = item.guardianName ? item.guardianName : item.student.name;
+    const subject = item.guardianName
+      ? `das aulas de ${item.student.name}`
+      : 'das suas aulas de música';
+    return `Olá, ${greeting}! Tudo bem? Passando para lembrar do pagamento ${subject} (${item.plan}) referente a ${monthLabel}, no valor de ${formatCurrencyBRL(item.finalAmount)}, com vencimento dia ${item.dueDay}. Obrigado!`;
+  };
+
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-extrabold tracking-tight text-stone-900">Pagamento</h1>
-        <p className="text-sm text-stone-500">
-          Controle financeiro dos seus alunos particulares
-        </p>
+      {/* Cabeçalho */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-stone-900">Pagamento</h1>
+          <p className="text-sm text-stone-500">
+            Planos, famílias, descontos e vencimentos
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsDefaultsOpen(true)}
+            className="min-h-[40px] rounded-2xl bg-white border border-stone-200 hover:bg-stone-50 px-3 py-2 text-xs font-bold text-stone-700 inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+          >
+            <Settings2 className="w-4 h-4 text-amber-600" />
+            <span>Valores padrão</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setCalculatorStudentId(null)}
+            className="min-h-[40px] rounded-2xl bg-amber-600 hover:bg-amber-700 text-white px-3.5 py-2 text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+          >
+            <Calculator className="w-4 h-4" />
+            <span>Calculadora</span>
+          </button>
+        </div>
       </div>
 
-      <div className="bg-white rounded-3xl border border-stone-200/80 p-6 shadow-2xs space-y-5">
-        <div className="flex items-start gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-            <Wallet className="w-6 h-6" />
+      {/* Navegador de Mês */}
+      <div className="bg-white rounded-3xl border border-stone-200/80 px-4 py-3 shadow-2xs flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setMonthKey((prev) => shiftMonthKey(prev, -1))}
+          aria-label="Mês anterior"
+          className="w-9 h-9 rounded-xl hover:bg-stone-100 flex items-center justify-center text-stone-600 cursor-pointer"
+        >
+          <ChevronLeft className="w-5 h-5" />
+        </button>
+
+        <div className="flex items-center gap-2">
+          <Calendar className="w-4 h-4 text-amber-600" />
+          <span className="text-sm sm:text-base font-extrabold text-stone-900">
+            {formatMonthLabelBR(monthKey)}
+          </span>
+          {monthKey !== currentMonthKey && (
+            <button
+              type="button"
+              onClick={() => setMonthKey(currentMonthKey)}
+              className="rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-[11px] font-bold cursor-pointer"
+            >
+              Mês atual
+            </button>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setMonthKey((prev) => shiftMonthKey(prev, 1))}
+          aria-label="Próximo mês"
+          className="w-9 h-9 rounded-xl hover:bg-stone-100 flex items-center justify-center text-stone-600 cursor-pointer"
+        >
+          <ChevronRight className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* Resumo Financeiro */}
+      <div className="bg-white rounded-3xl border border-stone-200/80 p-3.5 sm:p-4 shadow-2xs space-y-3">
+        <div className="grid grid-cols-3 gap-2">
+          <div className="rounded-2xl bg-emerald-50/80 border border-emerald-200/70 p-2.5 sm:p-3">
+            <p className="text-[11px] font-semibold text-emerald-800">Recebido</p>
+            <p className="text-xs sm:text-lg font-extrabold tracking-tight text-emerald-900 mt-0.5 whitespace-nowrap">
+              {formatCurrencyBRL(summary.totalReceived)}
+            </p>
           </div>
-          <div>
-            <span className="inline-flex items-center rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
-              Pronto para a próxima etapa
-            </span>
-            <h2 className="text-lg font-bold text-stone-900 mt-1.5">
-              Módulo de Mensalidades em preparação
-            </h2>
-            <p className="text-sm text-stone-600 mt-1 leading-relaxed">
-              Deixamos esta aba reservada no seu menu principal para o próximo passo, quando vamos
-              definir juntos como você cobra suas aulas (mensalidade fixa ou por aula).
+          <div className="rounded-2xl bg-amber-50/80 border border-amber-200/70 p-2.5 sm:p-3">
+            <p className="text-[11px] font-semibold text-amber-800">Pendente</p>
+            <p className="text-xs sm:text-lg font-extrabold tracking-tight text-amber-900 mt-0.5 whitespace-nowrap">
+              {formatCurrencyBRL(summary.totalPending)}
+            </p>
+            {summary.overdueCount > 0 && (
+              <p className="text-[10px] font-bold text-rose-600 mt-0.5">
+                {summary.overdueCount} atrasado{summary.overdueCount > 1 ? 's' : ''}
+              </p>
+            )}
+          </div>
+          <div className="rounded-2xl bg-stone-50 border border-stone-200/70 p-2.5 sm:p-3">
+            <p className="text-[11px] font-semibold text-stone-600">Previsto</p>
+            <p className="text-xs sm:text-lg font-extrabold tracking-tight text-stone-900 mt-0.5 whitespace-nowrap">
+              {formatCurrencyBRL(summary.totalExpected)}
             </p>
           </div>
         </div>
 
-        <div className="rounded-2xl bg-stone-50 border border-stone-200/70 p-4 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <Users className="w-5 h-5 text-amber-600" />
-            <span className="text-sm font-semibold text-stone-700">
-              Alunos ativos vinculados
-            </span>
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px] font-semibold text-stone-500">
+            <span>Progresso do mês</span>
+            <span>{summary.percent}% recebido</span>
           </div>
-          <span className="text-lg font-extrabold text-stone-900">{students.length}</span>
-        </div>
-
-        <div className="space-y-2.5">
-          <p className="text-xs font-semibold uppercase tracking-wider text-stone-400">
-            O que poderemos colocar aqui depois
-          </p>
-          <ul className="space-y-2 text-sm text-stone-700">
-            <li className="flex items-center gap-2.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Valor da mensalidade ou pacote de aulas por aluno</span>
-            </li>
-            <li className="flex items-center gap-2.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Marcação rápida de Pago / Pendente por mês</span>
-            </li>
-            <li className="flex items-center gap-2.5">
-              <Clock3 className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>Dia de vencimento e resumo do total recebido no mês</span>
-            </li>
-          </ul>
+          <div className="h-2 rounded-full bg-stone-100 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-emerald-500 transition-all"
+              style={{ width: `${summary.percent}%` }}
+            />
+          </div>
         </div>
       </div>
+
+      {/* Filtros de Status e Plano */}
+      {students.length > 0 && (
+        <div className="bg-white rounded-3xl border border-stone-200/80 p-3.5 space-y-2 shadow-2xs">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {(
+              [
+                ['all', 'Todos'],
+                ['pending', 'Pendentes'],
+                ['overdue', 'Atrasados'],
+                ['paid', 'Pagos'],
+              ] as Array<[StatusFilter, string]>
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setStatusFilter(key)}
+                className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
+                  statusFilter === key
+                    ? 'bg-stone-900 text-white border-stone-900'
+                    : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <button
+              type="button"
+              onClick={() => setPlanFilter('all')}
+              className={`min-h-[32px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
+                planFilter === 'all'
+                  ? 'bg-amber-600 text-white border-amber-600'
+                  : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50'
+              }`}
+            >
+              Todos planos
+            </button>
+            {PAYMENT_PLANS.map((plan) => (
+              <button
+                key={plan}
+                type="button"
+                onClick={() => setPlanFilter(plan)}
+                className={`min-h-[32px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
+                  planFilter === plan
+                    ? 'bg-amber-600 text-white border-amber-600'
+                    : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50'
+                }`}
+              >
+                {plan}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Lista Agrupada por Família ou Individual */}
+      {students.length === 0 ? (
+        <div className="bg-white rounded-3xl border border-stone-200/80 p-8 text-center space-y-2">
+          <div className="mx-auto w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center">
+            <Wallet className="w-6 h-6" />
+          </div>
+          <h2 className="text-base font-bold text-stone-900">
+            Nenhum aluno cadastrado ainda
+          </h2>
+          <p className="text-sm text-stone-500">
+            Cadastre seus alunos na aba <strong>Alunos</strong> com plano e responsável para
+            acompanhar vencimentos, descontos e pagamentos aqui.
+          </p>
+        </div>
+      ) : groupedEntries.length === 0 ? (
+        <div className="bg-white rounded-3xl border border-stone-200/80 p-8 text-center space-y-3">
+          <p className="text-sm font-medium text-stone-700">
+            Nenhum pagamento encontrado com esses filtros.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setStatusFilter('all');
+              setPlanFilter('all');
+            }}
+            className="rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-semibold px-4 py-2 cursor-pointer"
+          >
+            Mostrar todos
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {groupedEntries.map((group) => {
+            if (group.members.length >= 2) {
+              const allPaid = group.members.every((m) => m.isPaid);
+              const totalBase = group.members.reduce((acc, m) => acc + m.baseAmount, 0);
+              const totalFinal = group.members.reduce((acc, m) => acc + m.finalAmount, 0);
+              const totalSavings = Math.max(0, totalBase - totalFinal);
+              const relations = Array.from(
+                new Set(
+                  group.members
+                    .map((m) => m.familyRelation)
+                    .filter((r) => r !== 'Individual'),
+                ),
+              );
+
+              return (
+                <section
+                  key={group.key}
+                  className={`rounded-3xl border overflow-hidden shadow-2xs ${
+                    allPaid
+                      ? 'bg-emerald-50/40 border-emerald-200'
+                      : 'bg-white border-stone-200/90'
+                  }`}
+                >
+                  {/* Cabeçalho da Família */}
+                  <div className="p-4 bg-stone-50/90 border-b border-stone-200/70 space-y-2.5">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-800 bg-amber-100 border border-amber-200 rounded-full px-2.5 py-0.5">
+                            <Users className="w-3.5 h-3.5" />
+                            Responsável
+                          </span>
+                          {relations.map((rel) => (
+                            <span
+                              key={rel}
+                              className="inline-flex items-center rounded-full bg-indigo-100 border border-indigo-200 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800"
+                            >
+                              {rel}
+                            </span>
+                          ))}
+                        </div>
+                        <h3 className="text-base font-extrabold text-stone-900">
+                          {group.guardianName}
+                        </h3>
+                      </div>
+
+                      <div className="text-right">
+                        <p className="text-base font-extrabold text-stone-900">
+                          {formatCurrencyBRL(totalFinal)}
+                        </p>
+                        {totalSavings > 0 && (
+                          <p className="text-[11px] font-semibold text-emerald-700">
+                            Economia: {formatCurrencyBRL(totalSavings)}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleFamilyPaid(group)}
+                        className={`min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                          allPaid
+                            ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                            : 'bg-stone-900 text-white hover:bg-stone-800'
+                        }`}
+                      >
+                        <Check className="w-3.5 h-3.5" strokeWidth={2.8} />
+                        <span>{allPaid ? 'Família paga' : 'Marcar família paga'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void copyReminder(buildFamilyReminder(group))}
+                        className="min-h-[36px] rounded-xl bg-white border border-stone-200 hover:bg-stone-100 px-3 py-1.5 text-xs font-semibold text-stone-700 inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5 text-amber-600" />
+                        <span>Copiar lembrete</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Membros da Família */}
+                  <div className="divide-y divide-stone-100">
+                    {group.members.map((item) => (
+                      <div
+                        key={item.student.id}
+                        className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onSelectStudent(item.student.id)}
+                              className="font-bold text-sm text-stone-900 hover:text-amber-700 text-left cursor-pointer"
+                            >
+                              {item.student.name}
+                            </button>
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${getPlanBadgeClass(item.plan)}`}
+                            >
+                              {item.plan}
+                            </span>
+                            {item.isOverdue && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                                <AlertCircle className="w-3 h-3" />
+                                Atrasado
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-stone-500">
+                            <span>Vence dia {item.dueDay}</span>
+                            <span>•</span>
+                            <span className="font-bold text-stone-800">
+                              {formatCurrencyBRL(item.finalAmount)}
+                            </span>
+                            {item.discountPercent > 0 && (
+                              <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-1.5 py-0.2">
+                                -{item.discountPercent}%
+                              </span>
+                            )}
+                            {item.isPaid && item.paidAt && (
+                              <span className="text-[11px] text-emerald-700 font-semibold">
+                                Pago em {formatDateBR(item.paidAt)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => toggleStudentPaid(item)}
+                            className={`min-h-[34px] rounded-xl px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1 border cursor-pointer ${
+                              item.isPaid
+                                ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
+                            }`}
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>{item.isPaid ? 'Pago' : 'Pendente'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setCalculatorStudentId(item.student.id)}
+                            aria-label={`Calcular desconto para ${item.student.name}`}
+                            className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-indigo-700 flex items-center justify-center cursor-pointer"
+                          >
+                            <Calculator className="w-4 h-4" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setEditingBillingStudentId(item.student.id)}
+                            aria-label={`Editar cobrança de ${item.student.name}`}
+                            className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-amber-700 flex items-center justify-center cursor-pointer"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              );
+            }
+
+            const item = group.members[0];
+            return (
+              <div
+                key={group.key}
+                className={`rounded-3xl border p-4 shadow-2xs space-y-3 ${
+                  item.isPaid
+                    ? 'bg-emerald-50/40 border-emerald-200'
+                    : item.isOverdue
+                      ? 'bg-white border-rose-200'
+                      : 'bg-white border-stone-200/80'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onSelectStudent(item.student.id)}
+                        className="font-bold text-base text-stone-900 hover:text-amber-700 text-left cursor-pointer"
+                      >
+                        {item.student.name}
+                      </button>
+                      <span
+                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${getPlanBadgeClass(item.plan)}`}
+                      >
+                        {item.plan}
+                      </span>
+                      {item.familyRelation !== 'Individual' && (
+                        <span className="inline-flex items-center rounded-full bg-indigo-100 border border-indigo-200 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800">
+                          {item.familyRelation}
+                        </span>
+                      )}
+                      {item.isOverdue && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[11px] font-bold text-rose-700">
+                          <AlertCircle className="w-3 h-3" />
+                          Atrasado
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-stone-500">
+                      <span>Vence dia {item.dueDay}</span>
+                      {item.guardianName && (
+                        <>
+                          <span>•</span>
+                          <span>Resp.: {item.guardianName}</span>
+                        </>
+                      )}
+                      {item.isPaid && item.paidAt && (
+                        <>
+                          <span>•</span>
+                          <span className="text-emerald-700 font-semibold">
+                            Pago em {formatDateBR(item.paidAt)}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    {item.discountPercent > 0 && (
+                      <p className="text-[11px] text-stone-400 line-through">
+                        {formatCurrencyBRL(item.baseAmount)}
+                      </p>
+                    )}
+                    <p className="text-base font-extrabold text-stone-900">
+                      {formatCurrencyBRL(item.finalAmount)}
+                    </p>
+                    {item.discountPercent > 0 && (
+                      <span className="inline-flex items-center rounded-md bg-emerald-100 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                        -{item.discountPercent}% desc.
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-100">
+                  <button
+                    type="button"
+                    onClick={() => toggleStudentPaid(item)}
+                    className={`min-h-[38px] rounded-xl px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 border transition cursor-pointer ${
+                      item.isPaid
+                        ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
+                        : 'bg-stone-900 text-white border-stone-900 hover:bg-stone-800'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>{item.isPaid ? 'Pago' : 'Marcar pago'}</span>
+                  </button>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void copyReminder(buildStudentReminder(item))}
+                      className="min-h-[38px] rounded-xl border border-stone-200 bg-white hover:bg-stone-50 px-3 py-1.5 text-xs font-semibold text-stone-700 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5 text-amber-600" />
+                      <span>Lembrete</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setCalculatorStudentId(item.student.id)}
+                      aria-label={`Calculadora de desconto para ${item.student.name}`}
+                      className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-indigo-700 flex items-center justify-center cursor-pointer"
+                    >
+                      <Calculator className="w-4 h-4" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setEditingBillingStudentId(item.student.id)}
+                      aria-label={`Editar cobrança de ${item.student.name}`}
+                      className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-amber-700 flex items-center justify-center cursor-pointer"
+                    >
+                      <Edit3 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Modais do módulo Pagamento */}
+      <PaymentDefaultsModal
+        isOpen={isDefaultsOpen}
+        defaults={paymentDefaults}
+        onClose={() => setIsDefaultsOpen(false)}
+        onSave={(nextDefaults) => {
+          onUpdatePaymentDefaults(nextDefaults);
+          setIsDefaultsOpen(false);
+        }}
+      />
+
+      <DiscountCalculatorModal
+        isOpen={calculatorStudentId !== undefined}
+        students={students}
+        paymentDefaults={paymentDefaults}
+        initialStudentId={calculatorStudentId ?? null}
+        onClose={() => setCalculatorStudentId(undefined)}
+        onApplyToStudent={handleApplyCalculatorDiscount}
+      />
+
+      <StudentBillingModal
+        isOpen={Boolean(editingStudent)}
+        student={editingStudent}
+        paymentDefaults={paymentDefaults}
+        existingGuardians={existingGuardians}
+        onClose={() => setEditingBillingStudentId(null)}
+        onSave={handleSaveBilling}
+      />
     </div>
   );
 }

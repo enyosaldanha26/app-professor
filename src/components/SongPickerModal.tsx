@@ -26,7 +26,7 @@ interface SongPickerModalProps {
 
 type InstrumentFilter = 'all' | SongInstrument;
 type LevelFilter = 'all' | SongLevel;
-type ChordFilter = 'all' | '2' | '3' | '4' | '5' | '6' | '7plus';
+type ChordFilter = 'all' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9plus';
 
 export function SongPickerModal({
   isOpen,
@@ -72,8 +72,8 @@ export function SongPickerModal({
       if (instrumentFilter !== 'Guitarra' && chordFilter !== 'all') {
         const count = song.chordCount;
         if (typeof count !== 'number') return false;
-        if (chordFilter === '7plus') {
-          if (count < 7) return false;
+        if (chordFilter === '9plus') {
+          if (count < 9) return false;
         } else if (count !== Number(chordFilter)) {
           return false;
         }
@@ -208,7 +208,7 @@ export function SongPickerModal({
               </button>
               {CHORD_COUNT_OPTIONS.map((opt) => {
                 const key: ChordFilter =
-                  opt.value === 7 ? '7plus' : (String(opt.value) as ChordFilter);
+                  opt.value === 9 ? '9plus' : (String(opt.value) as ChordFilter);
                 return (
                   <button
                     key={key}
@@ -296,6 +296,11 @@ export function SongPickerModal({
                         {chordLabel && (
                           <span className="inline-flex items-center rounded-md bg-amber-100/80 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
                             {chordLabel}
+                          </span>
+                        )}
+                        {song.hasBarre && (
+                          <span className="inline-flex items-center rounded-md bg-orange-100 px-2 py-0.5 text-[11px] font-bold text-orange-900">
+                            Pestana
                           </span>
                         )}
                         {song.chords && (
