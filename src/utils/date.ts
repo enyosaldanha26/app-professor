@@ -43,7 +43,7 @@ export const DEFAULT_RHYTHMS: string[] = [
   'Infantil',
 ];
 
-export const DURATION_OPTIONS = [30, 40, 50, 60];
+export const DURATION_OPTIONS = [30, 40];
 
 export function getTodayLocalISO(): string {
   const now = new Date();
@@ -51,6 +51,28 @@ export function getTodayLocalISO(): string {
   const month = String(now.getMonth() + 1).padStart(2, '0');
   const day = String(now.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+function parseLocalISODate(isoDate: string): Date | null {
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return null;
+  return new Date(parts[0], parts[1] - 1, parts[2]);
+}
+
+export function getWeeksBetween(startISO: string, endISO?: string): number {
+  const start = parseLocalISODate(startISO);
+  const end = endISO ? parseLocalISODate(endISO) : parseLocalISODate(getTodayLocalISO());
+  if (!start || !end) return 0;
+  const diffMs = end.getTime() - start.getTime();
+  const diffDays = Math.max(0, Math.round(diffMs / (1000 * 60 * 60 * 24)));
+  return Math.floor(diffDays / 7);
+}
+
+export function formatWeeksLabel(startISO: string, endISO?: string): string {
+  const weeks = getWeeksBetween(startISO, endISO);
+  if (weeks === 0) return 'menos de 1 semana';
+  if (weeks === 1) return '1 semana';
+  return `${weeks} semanas`;
 }
 
 export function formatDateBR(isoDate: string): string {

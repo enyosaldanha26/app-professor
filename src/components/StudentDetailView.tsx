@@ -8,6 +8,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Clock,
   Edit3,
@@ -30,11 +31,13 @@ import {
   formatDateBR,
   formatSongLabel,
   formatTimeBR,
+  formatWeeksLabel,
   getInstrumentStyles,
   getPerformanceStyles,
   getTodayLocalISO,
 } from '../utils/date';
 import { CompleteSongModal } from './CompleteSongModal';
+import { StudentProfileModal } from './StudentProfileModal';
 
 interface StudentDetailViewProps {
   student: Student;
@@ -61,6 +64,7 @@ export function StudentDetailView({
 }: StudentDetailViewProps) {
   const [isEditingContent, setIsEditingContent] = useState(false);
   const [isEditingNext, setIsEditingNext] = useState(false);
+  const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [nextSongInput, setNextSongInput] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -69,6 +73,7 @@ export function StudentDetailView({
   useEffect(() => {
     setIsEditingContent(false);
     setIsEditingNext(false);
+    setIsProfileOpen(false);
     setConfirmDelete(false);
     setNextSongInput('');
     setCompletingEntryId(null);
@@ -266,7 +271,7 @@ export function StudentDetailView({
 
   return (
     <div className="space-y-4">
-      {/* Topo com Voltar / Editar / Excluir */}
+      {/* Topo com Voltar / Excluir */}
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
@@ -277,24 +282,14 @@ export function StudentDetailView({
           <span>Alunos</span>
         </button>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onEdit}
-            className="min-h-[40px] rounded-2xl bg-white border border-stone-200 hover:bg-stone-50 px-3.5 py-2 text-sm font-semibold text-stone-700 inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
-          >
-            <Edit3 className="w-4 h-4 text-amber-600" />
-            <span>Editar dados</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setConfirmDelete((prev) => !prev)}
-            aria-label="Excluir aluno"
-            className="min-h-[40px] w-[40px] rounded-2xl bg-white border border-stone-200 hover:bg-rose-50 hover:border-rose-200 text-stone-500 hover:text-rose-600 flex items-center justify-center shadow-2xs cursor-pointer"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setConfirmDelete((prev) => !prev)}
+          aria-label="Excluir aluno"
+          className="min-h-[40px] w-[40px] rounded-2xl bg-white border border-stone-200 hover:bg-rose-50 hover:border-rose-200 text-stone-500 hover:text-rose-600 flex items-center justify-center shadow-2xs cursor-pointer"
+        >
+          <Trash2 className="w-4 h-4" />
+        </button>
       </div>
 
       {confirmDelete && (
@@ -321,52 +316,63 @@ export function StudentDetailView({
         </div>
       )}
 
-      {/* Cabeçalho compacto do Aluno */}
-      <section
-        className={`bg-white rounded-3xl border border-stone-200/80 border-l-4 ${primaryStyles.border} px-4 py-3.5 shadow-2xs space-y-2`}
+      {/* Cabeçalho compacto clicável do Aluno */}
+      <button
+        type="button"
+        onClick={() => setIsProfileOpen(true)}
+        className={`w-full text-left bg-white hover:bg-amber-50/40 active:scale-[0.995] transition rounded-3xl border border-stone-200/80 border-l-4 ${primaryStyles.border} px-4 py-3.5 shadow-2xs flex items-center justify-between gap-3 cursor-pointer`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
-            <h1 className="text-lg sm:text-xl font-extrabold text-stone-900 leading-snug">
-              {student.name}
-            </h1>
-            {student.age !== '' && (
-              <span className="text-xs font-semibold text-stone-500">
-                • {student.age} {student.age === 1 ? 'ano' : 'anos'}
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {student.lessonTypes.map((type) => {
-              const badgeStyles = getInstrumentStyles(type);
-              return (
-                <span
-                  key={type}
-                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${badgeStyles.badge}`}
-                >
-                  <span className={`w-1.5 h-1.5 rounded-full ${badgeStyles.dot}`} />
-                  {type}
+        <div className="min-w-0 flex-1 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
+              <h1 className="text-lg sm:text-xl font-extrabold text-stone-900 leading-snug">
+                {student.name}
+              </h1>
+              {student.age !== '' && (
+                <span className="text-xs font-semibold text-stone-500">
+                  • {student.age} {student.age === 1 ? 'ano' : 'anos'}
                 </span>
-              );
-            })}
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {student.lessonTypes.map((type) => {
+                const badgeStyles = getInstrumentStyles(type);
+                return (
+                  <span
+                    key={type}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${badgeStyles.badge}`}
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full ${badgeStyles.dot}`} />
+                    {type}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-stone-600">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="inline-flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5 text-amber-600" />
+                {student.dayOfWeek}
+              </span>
+              <span className="text-stone-300">•</span>
+              <span className="inline-flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-amber-600" />
+                {formatTimeBR(student.time)}
+              </span>
+              <span className="text-stone-300">•</span>
+              <span>{student.durationMinutes} min</span>
+            </div>
+            <span className="text-[11px] font-semibold text-amber-700">
+              Ver ficha e repertório
+            </span>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-stone-600">
-          <span className="inline-flex items-center gap-1.5">
-            <Calendar className="w-3.5 h-3.5 text-amber-600" />
-            {student.dayOfWeek}
-          </span>
-          <span className="text-stone-300">•</span>
-          <span className="inline-flex items-center gap-1.5">
-            <Clock className="w-3.5 h-3.5 text-amber-600" />
-            {formatTimeBR(student.time)}
-          </span>
-          <span className="text-stone-300">•</span>
-          <span>{student.durationMinutes} min</span>
-        </div>
-      </section>
+        <ChevronRight className="w-5 h-5 text-stone-400 shrink-0" />
+      </button>
 
       {/* Conteúdo da aula */}
       <section className="bg-white rounded-3xl border border-stone-200/80 p-4 sm:p-5 shadow-2xs space-y-3.5">
@@ -455,7 +461,7 @@ export function StudentDetailView({
                           {song.chordCount === 1 ? '1 acorde' : `${song.chordCount} acordes`}
                         </span>
                         <span className="inline-flex items-center rounded-md bg-stone-200/70 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
-                          Início: {formatDateBR(entry.startedAt)}
+                          Início: {formatDateBR(entry.startedAt)} ({formatWeeksLabel(entry.startedAt)})
                         </span>
                       </div>
 
@@ -1036,6 +1042,20 @@ export function StudentDetailView({
           )}
         </section>
       )}
+
+      {/* Modal de ficha e repertório do aluno */}
+      <StudentProfileModal
+        isOpen={isProfileOpen}
+        student={student}
+        songs={songs}
+        onClose={() => setIsProfileOpen(false)}
+        onEditStudent={() => {
+          setIsProfileOpen(false);
+          onEdit();
+        }}
+        onCompleteSong={(entryId) => setCompletingEntryId(entryId)}
+        onReopenSong={handleReopenCompletedSong}
+      />
 
       {/* Modal de conclusão / desempenho */}
       {completingEntry && completingSong && (

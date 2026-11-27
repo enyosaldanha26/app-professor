@@ -45,7 +45,7 @@ export function StudentFormModal({
       );
       setDayOfWeek(initialStudent.dayOfWeek);
       setTime(initialStudent.time || '15:30');
-      setDurationMinutes(initialStudent.durationMinutes || 40);
+      setDurationMinutes(initialStudent.durationMinutes === 30 ? 30 : 40);
     } else {
       setName('');
       setAge('');
@@ -216,7 +216,7 @@ export function StudentFormModal({
             <label className="block text-xs font-semibold text-stone-700 mb-2">
               Duração da aula
             </label>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 gap-2">
               {DURATION_OPTIONS.map((mins) => {
                 const selected = durationMinutes === mins;
                 return (
