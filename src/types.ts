@@ -11,6 +11,10 @@ export type DayOfWeek =
 
 export type ActiveTab = 'alunos' | 'musicas' | 'calendario' | 'pagamento';
 
+export type SongPerformance = 'Em desenvolvimento' | 'Satisfatória' | 'Excelente';
+
+export type GuitarRole = 'Base' | 'Solo';
+
 export interface Song {
   id: string;
   title: string;
@@ -20,6 +24,16 @@ export interface Song {
   chords?: string;
   notes?: string;
   createdAt: string;
+}
+
+export interface StudentSongProgress {
+  id: string;
+  songId: string;
+  startedAt: string; // YYYY-MM-DD (data de início no horário local)
+  status: 'active' | 'completed';
+  completedAt?: string; // YYYY-MM-DD
+  performance?: SongPerformance;
+  guitarRole?: GuitarRole;
 }
 
 export interface LessonRecord {
@@ -37,14 +51,18 @@ export interface Student {
   name: string;
   age: number | '';
   lessonType: InstrumentType;
+  lessonTypes: InstrumentType[];
   dayOfWeek: DayOfWeek;
   time: string; // HH:MM
   durationMinutes: number;
   workingSongIds: string[];
+  songProgress: StudentSongProgress[];
   lessonNotes: string;
   nextLessonSongIds: string[];
+  nextLessonSongRoles?: Record<string, GuitarRole>;
   nextLessonToLearn: string[];
   nextLessonNotes: string;
+  nextLessonNothingNew: boolean;
   history: LessonRecord[];
   createdAt: string;
   updatedAt: string;

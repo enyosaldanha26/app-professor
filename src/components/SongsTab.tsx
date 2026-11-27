@@ -43,7 +43,10 @@ export function SongsTab({
   const studentUsageMap = useMemo(() => {
     const map = new Map<string, number>();
     for (const student of students) {
-      const uniqueIds = new Set([...student.workingSongIds, ...student.nextLessonSongIds]);
+      const activeIds = student.songProgress
+        .filter((p) => p.status === 'active')
+        .map((p) => p.songId);
+      const uniqueIds = new Set([...activeIds, ...student.nextLessonSongIds]);
       for (const id of uniqueIds) {
         map.set(id, (map.get(id) || 0) + 1);
       }

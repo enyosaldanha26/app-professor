@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import { UserPlus, X } from 'lucide-react';
+import { Check, UserPlus, X } from 'lucide-react';
 import type { DayOfWeek, InstrumentType, Student } from '../types';
 import { DAYS_OF_WEEK, DURATION_OPTIONS, INSTRUMENT_TYPES } from '../utils/date';
 
 export interface StudentFormValues {
   name: string;
   age: number | '';
-  lessonType: InstrumentType;
+  lessonTypes: InstrumentType[];
   dayOfWeek: DayOfWeek;
   time: string;
   durationMinutes: number;
@@ -27,7 +27,7 @@ export function StudentFormModal({
 }: StudentFormModalProps) {
   const [name, setName] = useState('');
   const [age, setAge] = useState<string>('');
-  const [lessonType, setLessonType] = useState<InstrumentType>('Violão');
+  const [lessonTypes, setLessonTypes] = useState<InstrumentType[]>(['Violão']);
   const [dayOfWeek, setDayOfWeek] = useState<DayOfWeek>('Quarta-feira');
   const [time, setTime] = useState('15:30');
   const [durationMinutes, setDurationMinutes] = useState<number>(40);
@@ -38,14 +38,18 @@ export function StudentFormModal({
     if (initialStudent) {
       setName(initialStudent.name);
       setAge(initialStudent.age === '' ? '' : String(initialStudent.age));
-      setLessonType(initialStudent.lessonType);
+      setLessonTypes(
+        initialStudent.lessonTypes.length > 0
+          ? initialStudent.lessonTypes
+          : [initialStudent.lessonType],
+      );
       setDayOfWeek(initialStudent.dayOfWeek);
       setTime(initialStudent.time || '15:30');
       setDurationMinutes(initialStudent.durationMinutes || 40);
     } else {
       setName('');
       setAge('');
-      setLessonType('Violão');
+      setLessonTypes(['Violão']);
       setDayOfWeek('Quarta-feira');
       setTime('15:30');
       setDurationMinutes(40);
@@ -55,10 +59,21 @@ export function StudentFormModal({
 
   if (!isOpen) return null;
 
+  const toggleLessonType = (type: InstrumentType) => {
+    setError(null);
+    setLessonTypes((prev) =>
+      prev.includes(type) ? prev.filter((item) => item !== type) : [...prev, type],
+    );
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
       setError('Informe o nome do aluno.');
+      return;
+    }
+    if (lessonTypes.length === 0) {
+      setError('Selecione pelo menos um tipo de aula.');
       return;
     }
 
@@ -68,7 +83,7 @@ export function StudentFormModal({
       {
         name: name.trim(),
         age: parsedAge === 0 ? '' : parsedAge,
-        lessonType,
+        lessonTypes,
         dayOfWeek,
         time: time || '15:00',
         durationMinutes,
@@ -134,24 +149,31 @@ export function StudentFormModal({
 
           {/* Tipo da aula */}
           <div>
-            <label className="block text-xs font-semibold text-stone-700 mb-2">
-              Tipo da aula *
-            </label>
+            <div className="flex items-center justify-between mb-2">
+              <label className="block text-xs font-semibold text-stone-700">
+                Tipo da aula *
+              </label>
+              <span className="text-[11px] text-stone-500">
+                Você pode marcar mais de uma opção
+              </span>
+            </div>
             <div className="grid grid-cols-3 gap-2">
               {INSTRUMENT_TYPES.map((type) => {
-                const selected = lessonType === type;
+                const selected = lessonTypes.includes(type);
                 return (
                   <button
                     key={type}
                     type="button"
-                    onClick={() => setLessonType(type)}
-                    className={`min-h-[46px] px-2 py-2.5 rounded-2xl text-xs sm:text-sm font-semibold border transition cursor-pointer ${
+                    aria-pressed={selected}
+                    onClick={() => toggleLessonType(type)}
+                    className={`min-h-[46px] px-2 py-2.5 rounded-2xl text-xs sm:text-sm font-semibold border transition inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                       selected
                         ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
                         : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
                     }`}
                   >
-                    {type}
+                    {selected && <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2.8} />}
+                    <span>{type}</span>
                   </button>
                 );
               })}

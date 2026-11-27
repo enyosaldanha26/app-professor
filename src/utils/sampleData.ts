@@ -1,7 +1,9 @@
 import type { AppData, Song, Student } from '../types';
+import { getTodayLocalISO } from '../utils/date';
 
 export function getSampleData(): AppData {
   const now = new Date().toISOString();
+  const today = getTodayLocalISO();
 
   const songs: Song[] = [
     {
@@ -42,14 +44,26 @@ export function getSampleData(): AppData {
       name: 'Lucas Almeida',
       age: 14,
       lessonType: 'Violão',
+      lessonTypes: ['Violão', 'Guitarra'],
       dayOfWeek: 'Quarta-feira',
       time: '15:30',
       durationMinutes: 40,
       workingSongIds: ['song_sample_1'],
+      songProgress: [
+        {
+          id: 'prog_sample_1',
+          songId: 'song_sample_1',
+          startedAt: today,
+          status: 'active',
+          guitarRole: 'Base',
+        },
+      ],
       lessonNotes: 'Praticando batida de Pop Rock e passagem de G para Em sem pausar a mão direita.',
       nextLessonSongIds: ['song_sample_2'],
+      nextLessonSongRoles: {},
       nextLessonToLearn: ['Anna Júlia - Los Hermanos'],
       nextLessonNotes: 'Trazer cifra simplificada e metrônomo em 85 BPM.',
+      nextLessonNothingNew: false,
       history: [],
       createdAt: now,
       updatedAt: now,
@@ -59,14 +73,25 @@ export function getSampleData(): AppData {
       name: 'Sofia Martins',
       age: 8,
       lessonType: 'Musicalização',
+      lessonTypes: ['Musicalização'],
       dayOfWeek: 'Quinta-feira',
       time: '14:00',
       durationMinutes: 30,
       workingSongIds: ['song_sample_3'],
+      songProgress: [
+        {
+          id: 'prog_sample_2',
+          songId: 'song_sample_3',
+          startedAt: today,
+          status: 'active',
+        },
+      ],
       lessonNotes: 'Percepção rítmica com palmas e notas na escala de Dó.',
       nextLessonSongIds: [],
+      nextLessonSongRoles: {},
       nextLessonToLearn: ['Brilha Brilha Estrelinha'],
       nextLessonNotes: 'Levar chocalho e jogo de memória das notas.',
+      nextLessonNothingNew: false,
       history: [],
       createdAt: now,
       updatedAt: now,

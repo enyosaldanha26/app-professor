@@ -1,4 +1,10 @@
-import type { DayOfWeek, InstrumentType, Song } from '../types';
+import type {
+  DayOfWeek,
+  GuitarRole,
+  InstrumentType,
+  Song,
+  SongPerformance,
+} from '../types';
 
 export const DAYS_OF_WEEK: DayOfWeek[] = [
   'Segunda-feira',
@@ -15,6 +21,14 @@ export const INSTRUMENT_TYPES: InstrumentType[] = [
   'Guitarra',
   'Musicalização',
 ];
+
+export const SONG_PERFORMANCE_LEVELS: SongPerformance[] = [
+  'Em desenvolvimento',
+  'Satisfatória',
+  'Excelente',
+];
+
+export const GUITAR_ROLES: GuitarRole[] = ['Base', 'Solo'];
 
 export const DEFAULT_RHYTHMS: string[] = [
   'Pop Rock',
@@ -102,6 +116,29 @@ export function getInstrumentStyles(type: InstrumentType): {
         badge: 'bg-teal-100 text-teal-800 border-teal-200',
         dot: 'bg-teal-500',
         border: 'border-l-teal-500',
+      };
+  }
+}
+
+export function getPerformanceStyles(performance: SongPerformance): {
+  badge: string;
+  activeButton: string;
+} {
+  switch (performance) {
+    case 'Em desenvolvimento':
+      return {
+        badge: 'bg-amber-100 text-amber-900 border-amber-200',
+        activeButton: 'bg-amber-600 text-white border-amber-600',
+      };
+    case 'Satisfatória':
+      return {
+        badge: 'bg-sky-100 text-sky-900 border-sky-200',
+        activeButton: 'bg-sky-600 text-white border-sky-600',
+      };
+    case 'Excelente':
+      return {
+        badge: 'bg-emerald-100 text-emerald-900 border-emerald-200',
+        activeButton: 'bg-emerald-600 text-white border-emerald-600',
       };
   }
 }

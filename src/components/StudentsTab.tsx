@@ -41,9 +41,9 @@ export function StudentsTab({
   const filteredStudents = useMemo(() => {
     const query = search.trim().toLowerCase();
     const list = students.filter((student) => {
-      if (typeFilter !== 'all' && student.lessonType !== typeFilter) return false;
+      if (typeFilter !== 'all' && !student.lessonTypes.includes(typeFilter)) return false;
       if (query) {
-        const hay = `${student.name} ${student.lessonType} ${student.dayOfWeek}`.toLowerCase();
+        const hay = `${student.name} ${student.lessonTypes.join(' ')} ${student.dayOfWeek}`.toLowerCase();
         if (!hay.includes(query)) return false;
       }
       return true;
@@ -106,7 +106,7 @@ export function StudentsTab({
               Todos ({students.length})
             </button>
             {INSTRUMENT_TYPES.map((type) => {
-              const count = students.filter((s) => s.lessonType === type).length;
+              const count = students.filter((s) => s.lessonTypes.includes(type)).length;
               return (
                 <button
                   key={type}
@@ -176,9 +176,15 @@ export function StudentsTab({
       ) : (
         <div className="space-y-2.5">
           {filteredStudents.map((student) => {
-            const styles = getInstrumentStyles(student.lessonType);
-            const activeSongs = student.workingSongIds
-              .map((id) => songMap.get(id))
+            const primaryStyles = getInstrumentStyles(
+              student.lessonTypes[0] || student.lessonType,
+            );
+            const activeEntries = student.songProgress.filter((p) => p.status === 'active');
+            const completedCount = student.songProgress.filter(
+              (p) => p.status === 'completed',
+            ).length;
+            const activeSongs = activeEntries
+              .map((entry) => songMap.get(entry.songId))
               .filter((s): s is Song => Boolean(s));
 
             return (
@@ -186,10 +192,10 @@ export function StudentsTab({
                 key={student.id}
                 type="button"
                 onClick={() => onSelectStudent(student.id)}
-                className={`w-full text-left bg-white hover:bg-amber-50/30 active:scale-[0.995] transition rounded-3xl border border-stone-200/80 border-l-4 ${styles.border} p-4 shadow-2xs flex items-center justify-between gap-3 cursor-pointer`}
+                className={`w-full text-left bg-white hover:bg-amber-50/30 active:scale-[0.995] transition rounded-3xl border border-stone-200/80 border-l-4 ${primaryStyles.border} p-4 shadow-2xs flex items-center justify-between gap-3 cursor-pointer`}
               >
                 <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <h3 className="font-bold text-base text-stone-900 truncate">
                       {student.name}
                     </h3>
@@ -198,11 +204,17 @@ export function StudentsTab({
                         {student.age} {student.age === 1 ? 'ano' : 'anos'}
                       </span>
                     )}
-                    <span
-                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${styles.badge}`}
-                    >
-                      {student.lessonType}
-                    </span>
+                    {student.lessonTypes.map((type) => {
+                      const badgeStyles = getInstrumentStyles(type);
+                      return (
+                        <span
+                          key={type}
+                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${badgeStyles.badge}`}
+                        >
+                          {type}
+                        </span>
+                      );
+                    })}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-600">
@@ -216,8 +228,12 @@ export function StudentsTab({
                     <Music className="w-3.5 h-3.5 text-stone-400 shrink-0" />
                     <span className="truncate">
                       {activeSongs.length > 0
-                        ? activeSongs.map((s) => formatSongLabel(s)).join(', ')
-                        : 'Nenhuma música selecionada ainda'}
+                        ? `${activeSongs.map((s) => formatSongLabel(s)).join(', ')}${
+                            completedCount > 0 ? ` (+${completedCount} concluída${completedCount > 1 ? 's' : ''})` : ''
+                          }`
+                        : completedCount > 0
+                          ? `${completedCount} ${completedCount === 1 ? 'música concluída' : 'músicas concluídas'}`
+                          : 'Nenhuma música selecionada ainda'}
                     </span>
                   </div>
                 </div>

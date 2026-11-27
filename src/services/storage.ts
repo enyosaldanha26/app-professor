@@ -1,9 +1,34 @@
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
-import type { AppData, LessonRecord, Song, Student } from '../types';
-import { getTodayLocalISO } from '../utils/date';
+import type {
+  AppData,
+  GuitarRole,
+  InstrumentType,
+  LessonRecord,
+  Song,
+  SongPerformance,
+  Student,
+  StudentSongProgress,
+} from '../types';
+import { createId, getTodayLocalISO } from '../utils/date';
 import { getFirebaseInstances } from './firebase';
 
 const APP_DATA_STORAGE_KEY = 'acorde_app_data_v1';
+
+function isValidInstrumentType(value: unknown): value is InstrumentType {
+  return value === 'Violão' || value === 'Guitarra' || value === 'Musicalização';
+}
+
+function isValidPerformance(value: unknown): value is SongPerformance {
+  return (
+    value === 'Em desenvolvimento' ||
+    value === 'Satisfatória' ||
+    value === 'Excelente'
+  );
+}
+
+function isValidGuitarRole(value: unknown): value is GuitarRole {
+  return value === 'Base' || value === 'Solo';
+}
 
 export function createEmptyAppData(): AppData {
   return {
@@ -39,26 +64,94 @@ function normalizeHistoryRecord(raw: Partial<LessonRecord>): LessonRecord {
   };
 }
 
+function normalizeSongProgress(raw: Partial<StudentSongProgress>): StudentSongProgress {
+  const entry: StudentSongProgress = {
+    id: String(raw.id || createId('prog')),
+    songId: String(raw.songId || ''),
+    startedAt: String(raw.startedAt || getTodayLocalISO()),
+    status: raw.status === 'completed' ? 'completed' : 'active',
+  };
+  if (raw.completedAt) {
+    entry.completedAt = String(raw.completedAt);
+  }
+  if (isValidPerformance(raw.performance)) {
+    entry.performance = raw.performance;
+  }
+  if (isValidGuitarRole(raw.guitarRole)) {
+    entry.guitarRole = raw.guitarRole;
+  }
+  return entry;
+}
+
 function normalizeStudent(raw: Partial<Student>): Student {
+  const rawTypes = Array.isArray(raw.lessonTypes)
+    ? raw.lessonTypes.filter(isValidInstrumentType)
+    : [];
+  const lessonTypes: InstrumentType[] = Array.from(new Set(rawTypes));
+  if (lessonTypes.length === 0) {
+    if (isValidInstrumentType(raw.lessonType)) {
+      lessonTypes.push(raw.lessonType);
+    } else {
+      lessonTypes.push('Violão');
+    }
+  }
+
+  const rawWorkingIds = Array.isArray(raw.workingSongIds)
+    ? Array.from(new Set(raw.workingSongIds.map(String).filter(Boolean)))
+    : [];
+
+  let songProgress: StudentSongProgress[];
+  if (Array.isArray(raw.songProgress)) {
+    songProgress = raw.songProgress
+      .map((item) => normalizeSongProgress(item))
+      .filter((item) => Boolean(item.songId));
+  } else {
+    const fallbackStart = getTodayLocalISO();
+    songProgress = rawWorkingIds.map((songId) => ({
+      id: createId('prog'),
+      songId,
+      startedAt: fallbackStart,
+      status: 'active' as const,
+    }));
+  }
+
+  const activeSongIds = Array.from(
+    new Set(
+      songProgress
+        .filter((item) => item.status === 'active')
+        .map((item) => item.songId),
+    ),
+  );
+
+  const nextLessonSongRoles: Record<string, GuitarRole> = {};
+  if (raw.nextLessonSongRoles && typeof raw.nextLessonSongRoles === 'object') {
+    for (const [songId, role] of Object.entries(raw.nextLessonSongRoles)) {
+      if (isValidGuitarRole(role)) {
+        nextLessonSongRoles[songId] = role;
+      }
+    }
+  }
+
   return {
     id: String(raw.id || ''),
     name: String(raw.name || ''),
     age: typeof raw.age === 'number' && !Number.isNaN(raw.age) ? raw.age : '',
-    lessonType:
-      raw.lessonType === 'Violão' || raw.lessonType === 'Guitarra' || raw.lessonType === 'Musicalização'
-        ? raw.lessonType
-        : 'Violão',
+    lessonType: lessonTypes[0],
+    lessonTypes,
     dayOfWeek: raw.dayOfWeek || 'Segunda-feira',
     time: String(raw.time || '15:00'),
     durationMinutes:
       typeof raw.durationMinutes === 'number' && !Number.isNaN(raw.durationMinutes)
         ? raw.durationMinutes
         : 40,
-    workingSongIds: Array.isArray(raw.workingSongIds) ? raw.workingSongIds.map(String) : [],
+    workingSongIds: activeSongIds,
+    songProgress,
     lessonNotes: String(raw.lessonNotes || ''),
     nextLessonSongIds: Array.isArray(raw.nextLessonSongIds) ? raw.nextLessonSongIds.map(String) : [],
+    nextLessonSongRoles,
     nextLessonToLearn: Array.isArray(raw.nextLessonToLearn) ? raw.nextLessonToLearn.map(String) : [],
     nextLessonNotes: String(raw.nextLessonNotes || ''),
+    nextLessonNothingNew: Boolean(raw.nextLessonNothingNew),
     history: Array.isArray(raw.history) ? raw.history.map(normalizeHistoryRecord) : [],
     createdAt: raw.createdAt ? String(raw.createdAt) : new Date().toISOString(),
     updatedAt: raw.updatedAt ? String(raw.updatedAt) : new Date().toISOString(),

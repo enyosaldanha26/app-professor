@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Music, Plus, Search, X } from 'lucide-react';
-import type { Song } from '../types';
-import { formatSongLabel } from '../utils/date';
+import type { GuitarRole, Song } from '../types';
+import { GUITAR_ROLES, formatSongLabel } from '../utils/date';
 
 interface SongPickerModalProps {
   isOpen: boolean;
@@ -9,8 +9,10 @@ interface SongPickerModalProps {
   songs: Song[];
   selectedIds: string[];
   availableRhythms: string[];
+  allowGuitarRole?: boolean;
+  initialRoles?: Record<string, GuitarRole | undefined>;
   onClose: () => void;
-  onConfirm: (songIds: string[]) => void;
+  onConfirm: (songIds: string[], roles: Record<string, GuitarRole | undefined>) => void;
   onCreateNewSong: () => void;
 }
 
@@ -22,11 +24,14 @@ export function SongPickerModal({
   songs,
   selectedIds,
   availableRhythms,
+  allowGuitarRole = false,
+  initialRoles = {},
   onClose,
   onConfirm,
   onCreateNewSong,
 }: SongPickerModalProps) {
   const [draftIds, setDraftIds] = useState<string[]>([]);
+  const [draftRoles, setDraftRoles] = useState<Record<string, GuitarRole | undefined>>({});
   const [search, setSearch] = useState('');
   const [rhythmFilter, setRhythmFilter] = useState('all');
   const [chordFilter, setChordFilter] = useState<ChordFilter>('all');
@@ -34,10 +39,11 @@ export function SongPickerModal({
   useEffect(() => {
     if (!isOpen) return;
     setDraftIds(selectedIds);
+    setDraftRoles(initialRoles || {});
     setSearch('');
     setRhythmFilter('all');
     setChordFilter('all');
-  }, [isOpen, selectedIds]);
+  }, [isOpen, selectedIds, initialRoles]);
 
   const usedRhythms = useMemo(() => {
     const map = new Map<string, string>();
@@ -76,6 +82,13 @@ export function SongPickerModal({
     );
   };
 
+  const toggleGuitarRole = (songId: string, role: GuitarRole) => {
+    setDraftRoles((prev) => ({
+      ...prev,
+      [songId]: prev[songId] === role ? undefined : role,
+    }));
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-stone-950/50 backdrop-blur-xs sm:p-4">
       <div className="w-full max-w-lg max-h-[90dvh] bg-white rounded-t-3xl sm:rounded-3xl shadow-xl border border-stone-200 flex flex-col overflow-hidden">
@@ -83,7 +96,9 @@ export function SongPickerModal({
           <div>
             <h2 className="text-base font-bold text-stone-900">{title}</h2>
             <p className="text-xs text-stone-500">
-              Toque nas músicas para marcar ou desmarcar
+              {allowGuitarRole
+                ? 'Toque para selecionar e marque Base ou Solo se for guitarra'
+                : 'Toque nas músicas para marcar ou desmarcar'}
             </p>
           </div>
           <button
@@ -197,43 +212,80 @@ export function SongPickerModal({
           ) : (
             filteredSongs.map((song) => {
               const checked = draftIds.includes(song.id);
+              const selectedRole = draftRoles[song.id];
+
               return (
-                <button
+                <div
                   key={song.id}
-                  type="button"
-                  onClick={() => toggleSong(song.id)}
-                  className={`w-full min-h-[58px] rounded-2xl border p-3.5 flex items-center justify-between gap-3 text-left transition cursor-pointer ${
+                  className={`rounded-2xl border transition ${
                     checked
                       ? 'bg-amber-50/90 border-amber-400 shadow-2xs'
                       : 'bg-white border-stone-200 hover:border-stone-300'
                   }`}
                 >
-                  <div className="min-w-0 flex-1">
-                    <p className="font-bold text-sm text-stone-900 truncate">
-                      {formatSongLabel(song)}
-                    </p>
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
-                        {song.rhythm}
-                      </span>
-                      <span className="inline-flex items-center rounded-md bg-amber-100/80 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                        {song.chordCount === 1 ? '1 acorde' : `${song.chordCount} acordes`}
-                      </span>
-                      {song.chords && (
-                        <span className="text-[11px] text-stone-500 truncate">{song.chords}</span>
-                      )}
-                    </div>
-                  </div>
-                  <div
-                    className={`w-7 h-7 rounded-full border flex items-center justify-center shrink-0 transition ${
-                      checked
-                        ? 'bg-amber-600 border-amber-600 text-white'
-                        : 'bg-white border-stone-300 text-transparent'
-                    }`}
+                  <button
+                    type="button"
+                    onClick={() => toggleSong(song.id)}
+                    className="w-full min-h-[58px] p-3.5 flex items-center justify-between gap-3 text-left cursor-pointer"
                   >
-                    <Check className="w-4 h-4" strokeWidth={2.8} />
-                  </div>
-                </button>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-bold text-sm text-stone-900 truncate">
+                        {formatSongLabel(song)}
+                      </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span className="inline-flex items-center rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
+                          {song.rhythm}
+                        </span>
+                        <span className="inline-flex items-center rounded-md bg-amber-100/80 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                          {song.chordCount === 1 ? '1 acorde' : `${song.chordCount} acordes`}
+                        </span>
+                        {song.chords && (
+                          <span className="text-[11px] text-stone-500 truncate">{song.chords}</span>
+                        )}
+                      </div>
+                    </div>
+                    <div
+                      className={`w-7 h-7 rounded-full border flex items-center justify-center shrink-0 transition ${
+                        checked
+                          ? 'bg-amber-600 border-amber-600 text-white'
+                          : 'bg-white border-stone-300 text-transparent'
+                      }`}
+                    >
+                      <Check className="w-4 h-4" strokeWidth={2.8} />
+                    </div>
+                  </button>
+
+                  {allowGuitarRole && checked && (
+                    <div className="px-3.5 pb-3 pt-1 border-t border-amber-200/70 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-indigo-800">
+                        Guitarra:
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {GUITAR_ROLES.map((role) => {
+                          const roleSelected = selectedRole === role;
+                          return (
+                            <button
+                              key={role}
+                              type="button"
+                              aria-pressed={roleSelected}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleGuitarRole(song.id, role);
+                              }}
+                              className={`min-h-[32px] px-3 py-1 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                                roleSelected
+                                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                                  : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'
+                              }`}
+                            >
+                              {role}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
               );
             })
           )}
@@ -249,7 +301,7 @@ export function SongPickerModal({
           </button>
           <button
             type="button"
-            onClick={() => onConfirm(draftIds)}
+            onClick={() => onConfirm(draftIds, draftRoles)}
             className="flex-1 sm:flex-none rounded-2xl bg-amber-600 hover:bg-amber-700 px-6 py-3 text-sm font-semibold text-white shadow-xs cursor-pointer"
           >
             Confirmar ({draftIds.length})

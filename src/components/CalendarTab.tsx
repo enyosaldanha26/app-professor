@@ -172,7 +172,6 @@ export function CalendarTab({ students, onSelectStudent }: CalendarTabProps) {
                 ) : (
                   <div className="divide-y divide-stone-100">
                     {dayStudents.map((student) => {
-                      const styles = getInstrumentStyles(student.lessonType);
                       return (
                         <button
                           key={student.id}
@@ -194,11 +193,19 @@ export function CalendarTab({ students, onSelectStudent }: CalendarTabProps) {
                               <p className="font-bold text-sm text-stone-900 truncate">
                                 {student.name}
                               </p>
-                              <span
-                                className={`mt-1 inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${styles.badge}`}
-                              >
-                                {student.lessonType}
-                              </span>
+                              <div className="mt-1 flex flex-wrap items-center gap-1">
+                                {student.lessonTypes.map((type) => {
+                                  const styles = getInstrumentStyles(type);
+                                  return (
+                                    <span
+                                      key={type}
+                                      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${styles.badge}`}
+                                    >
+                                      {type}
+                                    </span>
+                                  );
+                                })}
+                              </div>
                             </div>
                           </div>
 

@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { CheckCircle2 } from 'lucide-react';
-import type { ActiveTab, AppData, Song, Student, SyncStatus } from './types';
-import { DEFAULT_RHYTHMS, createId } from './utils/date';
+import type {
+  ActiveTab,
+  AppData,
+  GuitarRole,
+  Song,
+  Student,
+  StudentSongProgress,
+  SyncStatus,
+} from './types';
+import { DEFAULT_RHYTHMS, createId, getTodayLocalISO } from './utils/date';
 import { getSampleData } from './utils/sampleData';
 import {
   isFirebaseConfigured,
@@ -235,6 +243,7 @@ export function App() {
 
   const handleSaveStudent = (values: StudentFormValues, existingId?: string) => {
     const now = new Date().toISOString();
+    const primaryLessonType = values.lessonTypes[0] || 'Violão';
 
     if (existingId) {
       const updatedStudents = appData.students.map((s) =>
@@ -242,6 +251,7 @@ export function App() {
           ? {
               ...s,
               ...values,
+              lessonType: primaryLessonType,
               updatedAt: now,
             }
           : s,
@@ -252,11 +262,15 @@ export function App() {
       const newStudent: Student = {
         id: createId('student'),
         ...values,
+        lessonType: primaryLessonType,
         workingSongIds: [],
+        songProgress: [],
         lessonNotes: '',
         nextLessonSongIds: [],
+        nextLessonSongRoles: {},
         nextLessonToLearn: [],
         nextLessonNotes: '',
+        nextLessonNothingNew: false,
         history: [],
         createdAt: now,
         updatedAt: now,
@@ -270,12 +284,12 @@ export function App() {
     setEditingStudent(null);
   };
 
-  const handleUpdateStudent = (updated: Student) => {
+  const handleUpdateStudent = (updated: Student, immediate = false) => {
     const updatedStudents = appData.students.map((s) =>
       s.id === updated.id ? updated : s,
     );
-    // Debounce na nuvem para digitação fluida em anotações
-    persistData({ ...appData, students: updatedStudents }, false);
+    // Debounce na nuvem para digitação fluida em anotações; imediato em cliques de estado
+    persistData({ ...appData, students: updatedStudents }, immediate);
   };
 
   const handleDeleteStudent = (studentId: string) => {
@@ -310,14 +324,28 @@ export function App() {
 
       let updatedStudents = appData.students;
       if (songPrefill?.attachToStudentId && songPrefill.attachTarget) {
+        const today = getTodayLocalISO();
         updatedStudents = appData.students.map((student) => {
           if (student.id !== songPrefill.attachToStudentId) return student;
           const nextStudent = { ...student, updatedAt: new Date().toISOString() };
           if (songPrefill.attachTarget === 'working') {
+            const newProgressEntry: StudentSongProgress = {
+              id: createId('prog'),
+              songId: newSong.id,
+              startedAt: today,
+              status: 'active',
+            };
+            const nextProgress = [...student.songProgress, newProgressEntry];
+            nextStudent.songProgress = nextProgress;
             nextStudent.workingSongIds = Array.from(
-              new Set([...student.workingSongIds, newSong.id]),
+              new Set(
+                nextProgress
+                  .filter((p) => p.status === 'active')
+                  .map((p) => p.songId),
+              ),
             );
           } else {
+            nextStudent.nextLessonNothingNew = false;
             nextStudent.nextLessonSongIds = Array.from(
               new Set([...student.nextLessonSongIds, newSong.id]),
             );
@@ -351,11 +379,18 @@ export function App() {
   const handleDeleteSong = (songId: string) => {
     const target = appData.songs.find((s) => s.id === songId);
     const updatedSongs = appData.songs.filter((s) => s.id !== songId);
-    const updatedStudents = appData.students.map((student) => ({
-      ...student,
-      workingSongIds: student.workingSongIds.filter((id) => id !== songId),
-      nextLessonSongIds: student.nextLessonSongIds.filter((id) => id !== songId),
-    }));
+    const updatedStudents = appData.students.map((student) => {
+      const nextProgress = student.songProgress.filter((p) => p.songId !== songId);
+      const nextRoles = { ...(student.nextLessonSongRoles || {}) };
+      delete nextRoles[songId];
+      return {
+        ...student,
+        songProgress: nextProgress,
+        workingSongIds: student.workingSongIds.filter((id) => id !== songId),
+        nextLessonSongIds: student.nextLessonSongIds.filter((id) => id !== songId),
+        nextLessonSongRoles: nextRoles,
+      };
+    });
     persistData({ ...appData, songs: updatedSongs, students: updatedStudents }, true);
     notify(target ? `"${target.title}" removida.` : 'Música removida.');
   };
@@ -396,13 +431,72 @@ export function App() {
     setIsSongFormOpen(true);
   };
 
-  const handleConfirmSongPicker = (songIds: string[]) => {
+  const handleConfirmSongPicker = (
+    songIds: string[],
+    roles: Record<string, GuitarRole | undefined>,
+  ) => {
     if (!selectedStudent) return;
     const now = new Date().toISOString();
-    const updated: Student =
-      songPickerState.target === 'working'
-        ? { ...selectedStudent, workingSongIds: songIds, updatedAt: now }
-        : { ...selectedStudent, nextLessonSongIds: songIds, updatedAt: now };
+    const today = getTodayLocalISO();
+    const uniqueSelectedIds = Array.from(new Set(songIds));
+    let updated: Student;
+
+    if (songPickerState.target === 'working') {
+      const completedEntries = selectedStudent.songProgress.filter(
+        (p) => p.status === 'completed',
+      );
+      const existingActiveBySong = new Map(
+        selectedStudent.songProgress
+          .filter((p) => p.status === 'active')
+          .map((p) => [p.songId, p]),
+      );
+
+      const nextActiveEntries: StudentSongProgress[] = uniqueSelectedIds.map((songId) => {
+        const existing = existingActiveBySong.get(songId);
+        const selectedRole = roles[songId];
+        const base: StudentSongProgress = existing
+          ? {
+              id: existing.id,
+              songId: existing.songId,
+              startedAt: existing.startedAt,
+              status: 'active',
+            }
+          : {
+              id: createId('prog'),
+              songId,
+              startedAt: today,
+              status: 'active',
+            };
+        if (selectedRole) {
+          base.guitarRole = selectedRole;
+        }
+        return base;
+      });
+
+      const nextSongProgress = [...nextActiveEntries, ...completedEntries];
+      updated = {
+        ...selectedStudent,
+        songProgress: nextSongProgress,
+        workingSongIds: uniqueSelectedIds,
+        updatedAt: now,
+      };
+    } else {
+      const filteredRoles: Record<string, GuitarRole> = {};
+      for (const id of uniqueSelectedIds) {
+        const role = roles[id];
+        if (role === 'Base' || role === 'Solo') {
+          filteredRoles[id] = role;
+        }
+      }
+      updated = {
+        ...selectedStudent,
+        nextLessonSongIds: uniqueSelectedIds,
+        nextLessonSongRoles: filteredRoles,
+        nextLessonNothingNew:
+          uniqueSelectedIds.length > 0 ? false : selectedStudent.nextLessonNothingNew,
+        updatedAt: now,
+      };
+    }
 
     const updatedStudents = appData.students.map((s) =>
       s.id === updated.id ? updated : s,
@@ -411,6 +505,37 @@ export function App() {
     setSongPickerState((prev) => ({ ...prev, isOpen: false }));
     notify('Músicas atualizadas!');
   };
+
+  const songPickerSelectedIds = useMemo(() => {
+    if (!selectedStudent) return [];
+    if (songPickerState.target === 'working') {
+      return Array.from(
+        new Set(
+          selectedStudent.songProgress
+            .filter((p) => p.status === 'active')
+            .map((p) => p.songId),
+        ),
+      );
+    }
+    return selectedStudent.nextLessonSongIds;
+  }, [selectedStudent, songPickerState.target]);
+
+  const songPickerInitialRoles = useMemo(() => {
+    if (!selectedStudent) return {};
+    const roles: Record<string, GuitarRole | undefined> = {};
+    if (songPickerState.target === 'working') {
+      for (const entry of selectedStudent.songProgress) {
+        if (entry.status === 'active' && entry.guitarRole) {
+          roles[entry.songId] = entry.guitarRole;
+        }
+      }
+    } else {
+      for (const [id, role] of Object.entries(selectedStudent.nextLessonSongRoles || {})) {
+        roles[id] = role;
+      }
+    }
+    return roles;
+  }, [selectedStudent, songPickerState.target]);
 
   const isAuthenticatedOrLocal = Boolean(user) || isLocalMode;
 
@@ -545,12 +670,10 @@ export function App() {
               : 'Músicas para a próxima aula'
           }
           songs={appData.songs}
-          selectedIds={
-            songPickerState.target === 'working'
-              ? selectedStudent.workingSongIds
-              : selectedStudent.nextLessonSongIds
-          }
+          selectedIds={songPickerSelectedIds}
           availableRhythms={availableRhythms}
+          allowGuitarRole={selectedStudent.lessonTypes.includes('Guitarra')}
+          initialRoles={songPickerInitialRoles}
           onClose={() => setSongPickerState((prev) => ({ ...prev, isOpen: false }))}
           onConfirm={handleConfirmSongPicker}
           onCreateNewSong={() => {
