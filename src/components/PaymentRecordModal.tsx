@@ -1,0 +1,302 @@
+import { useEffect, useState } from 'react';
+import { CalendarCheck, CheckCircle2, Clock, Copy, X } from 'lucide-react';
+import type { PaymentMethod, Student, StudentPaymentRecord } from '../types';
+import {
+  PAYMENT_METHODS,
+  formatCurrencyBRL,
+  formatDateBR,
+  formatMonthLabelBR,
+  formatShortMonthPT,
+  getTodayLocalISO,
+} from '../utils/date';
+
+interface PaymentRecordModalProps {
+  isOpen: boolean;
+  student: Student | null;
+  monthKey: string;
+  expectedAmount: number;
+  isCashSemesterPackage: boolean;
+  semesterMonths: string[];
+  semesterLabel: string;
+  onClose: () => void;
+  onSave: (
+    studentId: string,
+    monthKey: string,
+    record: StudentPaymentRecord,
+    coverRemainingSemesterMonths?: string[],
+  ) => void;
+  onCopyReceipt: (text: string) => void;
+}
+
+export function PaymentRecordModal({
+  isOpen,
+  student,
+  monthKey,
+  expectedAmount,
+  isCashSemesterPackage,
+  semesterMonths,
+  semesterLabel,
+  onClose,
+  onSave,
+  onCopyReceipt,
+}: PaymentRecordModalProps) {
+  const [status, setStatus] = useState<'paid' | 'pending'>('paid');
+  const [paidAt, setPaidAt] = useState<string>('');
+  const [amountText, setAmountText] = useState<string>('0');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | undefined>(undefined);
+  const [note, setNote] = useState<string>('');
+  const [coverRemainingSemester, setCoverRemainingSemester] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen || !student || !monthKey) return;
+    const existing = student.paymentRecords?.[monthKey];
+    setStatus(existing?.status === 'paid' ? 'paid' : 'pending');
+    setPaidAt(existing?.paidAt || getTodayLocalISO());
+    setAmountText(
+      String(
+        typeof existing?.amountPaid === 'number'
+          ? existing.amountPaid
+          : expectedAmount,
+      ),
+    );
+    setPaymentMethod(existing?.paymentMethod);
+    setNote(existing?.note || '');
+    setCoverRemainingSemester(false);
+  }, [isOpen, student, monthKey, expectedAmount]);
+
+  if (!isOpen || !student || !monthKey) return null;
+
+  const currentIdx = semesterMonths.indexOf(monthKey);
+  const remainingMonths =
+    currentIdx >= 0 ? semesterMonths.slice(currentIdx + 1) : [];
+
+  const parsedAmount = Math.max(
+    0,
+    Math.round((Number(amountText.replace(',', '.')) || 0) * 100) / 100,
+  );
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (status === 'pending') {
+      onSave(student.id, monthKey, { status: 'pending' });
+      return;
+    }
+
+    const record: StudentPaymentRecord = {
+      status: 'paid',
+      paidAt: paidAt || getTodayLocalISO(),
+      amountPaid: parsedAmount,
+    };
+    if (paymentMethod) {
+      record.paymentMethod = paymentMethod;
+    }
+    if (note.trim()) {
+      record.note = note.trim();
+    }
+
+    onSave(
+      student.id,
+      monthKey,
+      record,
+      coverRemainingSemester && isCashSemesterPackage && remainingMonths.length > 0
+        ? remainingMonths
+        : undefined,
+    );
+  };
+
+  const handleCopyReceipt = () => {
+    const effectiveDate = formatDateBR(paidAt || getTodayLocalISO());
+    const methodPart = paymentMethod ? ` via ${paymentMethod}` : '';
+    const receipt = `Recibo — ${student.name}: Pagamento referente a ${formatMonthLabelBR(monthKey)} (${formatCurrencyBRL(parsedAmount)})${methodPart}, pago em ${effectiveDate}. Obrigado!`;
+    onCopyReceipt(receipt);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-stone-950/50 backdrop-blur-xs sm:p-4">
+      <div className="w-full max-w-md max-h-[92dvh] bg-white rounded-t-3xl sm:rounded-3xl shadow-xl border border-stone-200 flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-stone-100">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+              <CalendarCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-stone-900">
+                Editar pagamento do mês
+              </h2>
+              <p className="text-xs text-stone-500">
+                {student.name} • {formatMonthLabelBR(monthKey)}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar"
+            className="w-9 h-9 rounded-full hover:bg-stone-100 flex items-center justify-center text-stone-500 cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="overflow-y-auto p-5 space-y-4">
+          <div className="rounded-2xl bg-stone-50 border border-stone-200/80 px-3.5 py-2.5 flex items-center justify-between text-xs">
+            <span className="text-stone-500 font-medium">{semesterLabel}</span>
+            <span className="font-bold text-stone-800">
+              Previsto: {formatCurrencyBRL(expectedAmount)}
+            </span>
+          </div>
+
+          {/* Situação Pago / Pendente */}
+          <div>
+            <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+              Situação em {formatMonthLabelBR(monthKey)}
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                aria-pressed={status === 'paid'}
+                onClick={() => setStatus('paid')}
+                className={`min-h-[44px] rounded-2xl text-xs sm:text-sm font-bold border inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  status === 'paid'
+                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                    : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                }`}
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Pago (OK)</span>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={status === 'pending'}
+                onClick={() => setStatus('pending')}
+                className={`min-h-[44px] rounded-2xl text-xs sm:text-sm font-bold border inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  status === 'pending'
+                    ? 'bg-stone-900 text-white border-stone-900 shadow-xs'
+                    : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                }`}
+              >
+                <Clock className="w-4 h-4" />
+                <span>Pendente</span>
+              </button>
+            </div>
+          </div>
+
+          {status === 'paid' && (
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    Data do pagamento
+                  </label>
+                  <input
+                    type="date"
+                    value={paidAt}
+                    onChange={(e) => setPaidAt(e.target.value)}
+                    className="w-full min-h-[44px] rounded-2xl border border-stone-200 px-3 py-2 text-base sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    Valor pago (R$)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={amountText}
+                    onChange={(e) => setAmountText(e.target.value)}
+                    className="w-full min-h-[44px] rounded-2xl border border-stone-200 px-3 py-2 text-base sm:text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+                  Forma de pagamento (opcional)
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {PAYMENT_METHODS.map((method) => {
+                    const selected = paymentMethod === method;
+                    return (
+                      <button
+                        key={method}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() =>
+                          setPaymentMethod((prev) =>
+                            prev === method ? undefined : method,
+                          )
+                        }
+                        className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                          selected
+                            ? 'bg-stone-900 text-white border-stone-900'
+                            : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                        }`}
+                      >
+                        {method}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  Observação (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Ex: Parcela 2/6, pago em aula..."
+                  className="w-full min-h-[44px] rounded-2xl border border-stone-200 px-3.5 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
+              {isCashSemesterPackage && remainingMonths.length > 0 && (
+                <label className="flex items-start gap-2.5 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 p-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={coverRemainingSemester}
+                    onChange={(e) => setCoverRemainingSemester(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-indigo-600 rounded shrink-0"
+                  />
+                  <span className="text-xs text-stone-700 leading-snug">
+                    Marcar os demais meses do semestre ({remainingMonths.map(formatShortMonthPT).join(', ')}) como{' '}
+                    <strong>quitados (À vista)</strong>
+                  </span>
+                </label>
+              )}
+
+              <button
+                type="button"
+                onClick={handleCopyReceipt}
+                className="w-full min-h-[40px] rounded-2xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5 text-amber-600" />
+                <span>Copiar recibo para WhatsApp</span>
+              </button>
+            </>
+          )}
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-2xl border border-stone-200 px-4 py-3 text-sm font-semibold text-stone-700 hover:bg-stone-50 cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              className="rounded-2xl bg-amber-600 hover:bg-amber-700 px-6 py-3 text-sm font-semibold text-white shadow-xs cursor-pointer"
+            >
+              Salvar pagamento
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

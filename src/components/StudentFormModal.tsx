@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Cake, Calendar, Check, UserPlus, X } from 'lucide-react';
-import type { DayOfWeek, InstrumentType, Student } from '../types';
+import type { DayOfWeek, InstrumentType, PaymentPlan, Student } from '../types';
 import {
   DAYS_OF_WEEK,
   DURATION_OPTIONS,
   INSTRUMENT_TYPES,
   MONTH_NAMES_PT,
+  PLAN_SHORT_LABELS,
   calculateAgeFromBirthDate,
   formatTimeWithTeacher,
   getCurrentMonthKey,
@@ -21,6 +22,7 @@ export interface StudentFormValues {
   dayOfWeek: DayOfWeek;
   time: string;
   durationMinutes: number;
+  plan: PaymentPlan;
 }
 
 interface StudentFormModalProps {
@@ -44,6 +46,7 @@ export function StudentFormModal({
   const [dayOfWeek, setDayOfWeek] = useState<DayOfWeek>('Quarta-feira');
   const [time, setTime] = useState('15:30');
   const [durationMinutes, setDurationMinutes] = useState<number>(40);
+  const [plan, setPlan] = useState<PaymentPlan>('Pacote Semestral');
 
   const [error, setError] = useState<string | null>(null);
 
@@ -81,6 +84,7 @@ export function StudentFormModal({
       setDayOfWeek(initialStudent.dayOfWeek);
       setTime(initialStudent.time || '15:30');
       setDurationMinutes(initialStudent.durationMinutes === 30 ? 30 : 40);
+      setPlan(initialStudent.billing?.plan || 'Pacote Semestral');
     } else {
       setName('');
       setBirthDate('');
@@ -90,6 +94,7 @@ export function StudentFormModal({
       setDayOfWeek('Quarta-feira');
       setTime('15:30');
       setDurationMinutes(40);
+      setPlan('Pacote Semestral');
     }
     setError(null);
   }, [isOpen, initialStudent]);
@@ -138,6 +143,7 @@ export function StudentFormModal({
         dayOfWeek,
         time: time || '15:00',
         durationMinutes,
+        plan,
       },
       initialStudent?.id,
     );
@@ -341,8 +347,35 @@ export function StudentFormModal({
             </div>
           </div>
 
+          {/* Pacote do aluno */}
+          <div>
+            <label className="block text-xs font-semibold text-stone-700 mb-2">
+              Pacote do aluno
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {PLAN_SHORT_LABELS.map((item) => {
+                const selected = plan === item.value;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setPlan(item.value)}
+                    className={`min-h-[44px] px-2 py-2 rounded-2xl text-xs sm:text-sm font-semibold border transition cursor-pointer ${
+                      selected
+                        ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                        : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <p className="text-[11px] text-stone-400">
-            Valores, pacote e vínculo familiar são configurados na aba <strong>Pagamento</strong>.
+            Os valores do pacote e vencimento são configurados na aba <strong>Pagamento</strong>.
           </p>
 
           {error && (

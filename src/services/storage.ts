@@ -7,6 +7,7 @@ import type {
   LessonRecord,
   PaymentCondition,
   PaymentDefaults,
+  PaymentMethod,
   PaymentPlan,
   Song,
   SongInstrument,
@@ -62,6 +63,15 @@ function isValidPaymentPlan(value: unknown): value is PaymentPlan {
 
 function isValidPaymentCondition(value: unknown): value is PaymentCondition {
   return value === 'À vista' || value === '6x' || value === 'Meses restantes';
+}
+
+function isValidPaymentMethod(value: unknown): value is PaymentMethod {
+  return (
+    value === 'PIX' ||
+    value === 'Dinheiro' ||
+    value === 'Cartão' ||
+    value === 'Transferência'
+  );
 }
 
 function isValidFamilyRelation(value: unknown): value is FamilyRelation {
@@ -324,6 +334,12 @@ function normalizeStudent(raw: Partial<Student>): Student {
       if (rec.paidAt) item.paidAt = String(rec.paidAt);
       if (typeof rec.amountPaid === 'number' && Number.isFinite(rec.amountPaid)) {
         item.amountPaid = rec.amountPaid;
+      }
+      if (isValidPaymentMethod(rec.paymentMethod)) {
+        item.paymentMethod = rec.paymentMethod;
+      }
+      if (typeof rec.note === 'string' && rec.note.trim()) {
+        item.note = rec.note.trim();
       }
       paymentRecords[monthKey] = item;
     }

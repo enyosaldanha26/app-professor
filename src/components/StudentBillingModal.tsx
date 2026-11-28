@@ -17,6 +17,9 @@ import {
   calculatePricePerLesson,
   computePlanPricing,
   formatCurrencyBRL,
+  getCurrentMonthKey,
+  getRemainingMonthsInSemester,
+  getSemesterInfo,
 } from '../utils/date';
 
 interface StudentBillingModalProps {
@@ -380,21 +383,37 @@ export function StudentBillingModal({
                   </div>
                 </div>
 
-                {paymentCondition === 'Meses restantes' && (
-                  <div>
-                    <label className="block text-xs font-semibold text-stone-700 mb-1">
-                      Quantidade de meses restantes
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={12}
-                      value={remainingMonthsText}
-                      onChange={(e) => setRemainingMonthsText(e.target.value)}
-                      className="w-full min-h-[42px] rounded-2xl border border-stone-200 bg-white px-3 py-2 text-base sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
-                    />
-                  </div>
-                )}
+                {paymentCondition === 'Meses restantes' && (() => {
+                  const curMonth = getCurrentMonthKey();
+                  const currentSem = getSemesterInfo(curMonth);
+                  const suggestedRemaining = getRemainingMonthsInSemester(curMonth);
+                  return (
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-stone-700">
+                        Quantidade de meses restantes
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={12}
+                        value={remainingMonthsText}
+                        onChange={(e) => setRemainingMonthsText(e.target.value)}
+                        className="w-full min-h-[42px] rounded-2xl border border-stone-200 bg-white px-3 py-2 text-base sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-stone-500">
+                        <span>Semestre atual ({currentSem.shortLabel})</span>
+                        <button
+                          type="button"
+                          onClick={() => setRemainingMonthsText(String(suggestedRemaining))}
+                          className="font-bold text-amber-700 hover:text-amber-800 underline cursor-pointer"
+                        >
+                          Usar {suggestedRemaining}{' '}
+                          {suggestedRemaining === 1 ? 'mês restante' : 'meses restantes'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>

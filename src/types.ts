@@ -23,6 +23,8 @@ export type PaymentPlan = 'Pacote Semestral' | 'Pacote Mensal' | 'Aula Individua
 
 export type PaymentCondition = 'À vista' | '6x' | 'Meses restantes';
 
+export type PaymentMethod = 'PIX' | 'Dinheiro' | 'Cartão' | 'Transferência';
+
 export type FamilyRelation =
   | 'Individual'
   | 'Irmãos'
@@ -56,6 +58,8 @@ export interface StudentPaymentRecord {
   status: 'paid' | 'pending';
   paidAt?: string; // YYYY-MM-DD
   amountPaid?: number;
+  paymentMethod?: PaymentMethod;
+  note?: string;
 }
 
 export interface Song {

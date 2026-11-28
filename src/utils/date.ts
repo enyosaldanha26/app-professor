@@ -5,6 +5,7 @@ import type {
   InstrumentType,
   PaymentCondition,
   PaymentDefaults,
+  PaymentMethod,
   PaymentPlan,
   Song,
   SongInstrument,
@@ -68,10 +69,23 @@ export const PAYMENT_PLANS: PaymentPlan[] = [
   'Aula Individual',
 ];
 
+export const PLAN_SHORT_LABELS: Array<{ value: PaymentPlan; label: string }> = [
+  { value: 'Pacote Semestral', label: 'Semestral' },
+  { value: 'Pacote Mensal', label: 'Mensal' },
+  { value: 'Aula Individual', label: 'Por aula' },
+];
+
 export const PAYMENT_CONDITIONS: PaymentCondition[] = [
   'À vista',
   '6x',
   'Meses restantes',
+];
+
+export const PAYMENT_METHODS: PaymentMethod[] = [
+  'PIX',
+  'Dinheiro',
+  'Cartão',
+  'Transferência',
 ];
 
 export const FAMILY_RELATIONS: FamilyRelation[] = [
@@ -102,6 +116,21 @@ export const MONTH_NAMES_PT: string[] = [
   'Outubro',
   'Novembro',
   'Dezembro',
+];
+
+export const MONTH_SHORT_PT: string[] = [
+  'Jan',
+  'Fev',
+  'Mar',
+  'Abr',
+  'Mai',
+  'Jun',
+  'Jul',
+  'Ago',
+  'Set',
+  'Out',
+  'Nov',
+  'Dez',
 ];
 
 export function getTodayLocalISO(): string {
@@ -272,6 +301,67 @@ export function formatMonthLabelBR(monthKey: string): string {
   const [y, m] = monthKey.split('-').map(Number);
   if (!y || !m || m < 1 || m > 12) return monthKey;
   return `${MONTH_NAMES_PT[m - 1]} de ${y}`;
+}
+
+export function formatShortMonthPT(monthKey: string): string {
+  const [, m] = monthKey.split('-').map(Number);
+  if (!m || m < 1 || m > 12) return monthKey;
+  return MONTH_SHORT_PT[m - 1];
+}
+
+export interface SemesterInfo {
+  id: string;
+  semesterNumber: 1 | 2;
+  shortLabel: string;
+  fullLabel: string;
+  months: string[];
+  prevSemesterMonthKey: string;
+  nextSemesterMonthKey: string;
+}
+
+export function getSemesterInfo(monthKey: string): SemesterInfo {
+  const [rawY, rawM] = monthKey.split('-').map(Number);
+  const valid = Boolean(rawY && rawM && rawM >= 1 && rawM <= 12);
+  const [y, m] = valid
+    ? [rawY, rawM]
+    : getCurrentMonthKey().split('-').map(Number);
+
+  if (m >= 2 && m <= 7) {
+    return {
+      id: `${y}_S1`,
+      semesterNumber: 1,
+      shortLabel: `Fev – Jul ${y}`,
+      fullLabel: `1º Semestre (Fev – Jul ${y})`,
+      months: ['02', '03', '04', '05', '06', '07'].map((mm) => `${y}-${mm}`),
+      prevSemesterMonthKey: `${y - 1}-08`,
+      nextSemesterMonthKey: `${y}-08`,
+    };
+  }
+
+  const startYear = m === 1 ? y - 1 : y;
+  const endYear = startYear + 1;
+  return {
+    id: `${startYear}_S2`,
+    semesterNumber: 2,
+    shortLabel: `Ago ${startYear} – Jan ${endYear}`,
+    fullLabel: `2º Semestre (Ago ${startYear} – Jan ${endYear})`,
+    months: [
+      `${startYear}-08`,
+      `${startYear}-09`,
+      `${startYear}-10`,
+      `${startYear}-11`,
+      `${startYear}-12`,
+      `${endYear}-01`,
+    ],
+    prevSemesterMonthKey: `${startYear}-02`,
+    nextSemesterMonthKey: `${endYear}-02`,
+  };
+}
+
+export function getRemainingMonthsInSemester(monthKey: string): number {
+  const info = getSemesterInfo(monthKey);
+  const idx = info.months.indexOf(monthKey);
+  return idx >= 0 ? info.months.length - idx : 6;
 }
 
 export function computePlanPricing(

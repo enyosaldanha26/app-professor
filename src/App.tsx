@@ -12,7 +12,12 @@ import type {
   StudentSongProgress,
   SyncStatus,
 } from './types';
-import { createId, getTodayLocalISO } from './utils/date';
+import {
+  calculateDiscountedAmount,
+  computePlanPricing,
+  createId,
+  getTodayLocalISO,
+} from './utils/date';
 import { getSampleData } from './utils/sampleData';
 import {
   isFirebaseConfigured,
@@ -299,25 +304,79 @@ export function App() {
 
   const handleSaveStudent = (values: StudentFormValues, existingId?: string) => {
     const now = new Date().toISOString();
-    const primaryLessonType = values.lessonTypes[0] || 'Violão';
+    const { plan, ...studentFields } = values;
+    const primaryLessonType = studentFields.lessonTypes[0] || 'Violão';
 
     if (existingId) {
-      const updatedStudents = appData.students.map((s) =>
-        s.id === existingId
-          ? {
-              ...s,
-              ...values,
-              lessonType: primaryLessonType,
-              updatedAt: now,
+      const updatedStudents = appData.students.map((s) => {
+        if (s.id !== existingId) return s;
+
+        const prevBilling = s.billing;
+        const hasConfiguredAmounts = Boolean(
+          prevBilling &&
+            (typeof prevBilling.finalAmount === 'number' ||
+              typeof prevBilling.baseAmount === 'number' ||
+              typeof prevBilling.packageTotalAmount === 'number'),
+        );
+
+        let nextBilling: StudentBilling;
+        if (hasConfiguredAmounts && prevBilling) {
+          if (prevBilling.plan === plan) {
+            nextBilling = prevBilling;
+          } else {
+            const cond = plan === 'Pacote Semestral' ? '6x' : 'À vista';
+            const pricing = computePlanPricing(
+              studentFields.durationMinutes,
+              plan,
+              appData.paymentDefaults,
+              undefined,
+              cond,
+            );
+            const discountPct = prevBilling.discountPercent || 0;
+            const totalAfterDiscount = calculateDiscountedAmount(
+              pricing.packageTotalAmount,
+              discountPct,
+            );
+            const finalInstallment =
+              Math.round((totalAfterDiscount / pricing.installments) * 100) / 100;
+
+            nextBilling = {
+              plan,
+              packageLessons: pricing.lessons,
+              paymentCondition: cond,
+              installments: pricing.installments,
+              packageTotalAmount: pricing.packageTotalAmount,
+              baseAmount: pricing.baseAmount,
+              discountPercent: discountPct,
+              finalAmount: finalInstallment,
+              dueDay: prevBilling.dueDay || 10,
+              familyRelation: prevBilling.familyRelation || 'Individual',
+            };
+            if (prevBilling.guardianName) {
+              nextBilling.guardianName = prevBilling.guardianName;
             }
-          : s,
-      );
+            if (prevBilling.familyGroupId) {
+              nextBilling.familyGroupId = prevBilling.familyGroupId;
+            }
+          }
+        } else {
+          nextBilling = { plan };
+        }
+
+        return {
+          ...s,
+          ...studentFields,
+          lessonType: primaryLessonType,
+          billing: nextBilling,
+          updatedAt: now,
+        };
+      });
       persistData({ ...appData, students: updatedStudents }, true);
       notify('Dados do aluno atualizados!');
     } else {
       const newStudent: Student = {
         id: createId('student'),
-        ...values,
+        ...studentFields,
         lessonType: primaryLessonType,
         workingSongIds: [],
         songProgress: [],
@@ -330,6 +389,7 @@ export function App() {
         futureSongIds: [],
         futureSongsCustom: [],
         history: [],
+        billing: { plan },
         paymentRecords: {},
         createdAt: now,
         updatedAt: now,

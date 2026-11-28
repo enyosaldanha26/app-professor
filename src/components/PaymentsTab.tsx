@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Calculator,
   Calendar,
+  CalendarCheck,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -19,6 +20,7 @@ import type {
   FamilyRelation,
   PaymentCondition,
   PaymentDefaults,
+  PaymentMethod,
   PaymentPlan,
   Student,
   StudentBilling,
@@ -32,10 +34,11 @@ import {
   formatCurrencyBRL,
   formatDateBR,
   formatMonthLabelBR,
+  formatShortMonthPT,
   getCurrentMonthKey,
+  getSemesterInfo,
   getTodayLocalISO,
   isPaymentOverdue,
-  shiftMonthKey,
 } from '../utils/date';
 import {
   type CalculatorApplyPayload,
@@ -43,6 +46,7 @@ import {
 } from './DiscountCalculatorModal';
 import { PaymentDefaultsModal } from './PaymentDefaultsModal';
 import { PaymentPinModal } from './PaymentPinGate';
+import { PaymentRecordModal } from './PaymentRecordModal';
 import { StudentBillingModal } from './StudentBillingModal';
 
 interface PaymentsTabProps {
@@ -84,6 +88,8 @@ interface ResolvedStudentBilling {
   familyRelation: FamilyRelation;
   isPaid: boolean;
   paidAt?: string;
+  paymentMethod?: PaymentMethod;
+  note?: string;
   effectivePaidAmount: number;
   isOverdue: boolean;
 }
@@ -145,8 +151,13 @@ export function PaymentsTab({
   const [editingBillingStudentId, setEditingBillingStudentId] = useState<string | null>(
     null,
   );
+  const [editingRecordTarget, setEditingRecordTarget] = useState<{
+    studentId: string;
+    monthKey: string;
+  } | null>(null);
 
   const currentMonthKey = getCurrentMonthKey();
+  const semesterInfo = useMemo(() => getSemesterInfo(monthKey), [monthKey]);
 
   const existingGuardians = useMemo(() => {
     const set = new Set<string>();
@@ -160,7 +171,13 @@ export function PaymentsTab({
   const resolvedList = useMemo<ResolvedStudentBilling[]>(() => {
     return students
       .map((student) => {
-        const hasBilling = Boolean(student.billing && student.billing.plan);
+        const hasBilling = Boolean(
+          student.billing &&
+            student.billing.plan &&
+            (typeof student.billing.finalAmount === 'number' ||
+              typeof student.billing.baseAmount === 'number' ||
+              typeof student.billing.packageTotalAmount === 'number'),
+        );
         const plan = student.billing?.plan || 'Pacote Semestral';
         const pricing = computePlanPricing(
           student.durationMinutes,
@@ -203,7 +220,13 @@ export function PaymentsTab({
           isPaid && typeof record?.amountPaid === 'number'
             ? record.amountPaid
             : finalAmount;
-        const isOverdue = hasBilling && isPaymentOverdue(monthKey, dueDay, isPaid);
+        const beforeStudentStart = Boolean(
+          student.startedMonth && monthKey < student.startedMonth,
+        );
+        const isOverdue =
+          hasBilling &&
+          !beforeStudentStart &&
+          isPaymentOverdue(monthKey, dueDay, isPaid);
 
         return {
           student,
@@ -225,6 +248,8 @@ export function PaymentsTab({
           familyRelation,
           isPaid,
           paidAt: record?.paidAt,
+          paymentMethod: record?.paymentMethod,
+          note: record?.note,
           effectivePaidAmount,
           isOverdue,
         };
@@ -240,10 +265,11 @@ export function PaymentsTab({
 
     for (const item of resolvedList) {
       if (!item.hasBilling) continue;
-      totalExpected += item.finalAmount;
       if (item.isPaid) {
+        totalExpected += item.effectivePaidAmount;
         totalReceived += item.effectivePaidAmount;
       } else {
+        totalExpected += item.finalAmount;
         totalPending += item.finalAmount;
         if (item.isOverdue) overdueCount += 1;
       }
@@ -260,6 +286,55 @@ export function PaymentsTab({
       percent,
     };
   }, [resolvedList]);
+
+  const semesterSummary = useMemo(() => {
+    let semesterReceived = 0;
+    let paidSlots = 0;
+    let totalSlots = 0;
+
+    const monthIndicators = semesterInfo.months.map((mKey) => {
+      let eligible = 0;
+      let paid = 0;
+      let anyOverdue = false;
+
+      for (const item of resolvedList) {
+        if (!item.hasBilling) continue;
+        const rec = item.student.paymentRecords?.[mKey];
+        const isPaidMonth = rec?.status === 'paid';
+        const beforeStart = Boolean(
+          item.student.startedMonth && mKey < item.student.startedMonth,
+        );
+
+        if (isPaidMonth) {
+          eligible += 1;
+          paid += 1;
+          paidSlots += 1;
+          totalSlots += 1;
+          semesterReceived +=
+            typeof rec?.amountPaid === 'number' ? rec.amountPaid : item.finalAmount;
+        } else if (!beforeStart) {
+          eligible += 1;
+          totalSlots += 1;
+          if (isPaymentOverdue(mKey, item.dueDay, false)) {
+            anyOverdue = true;
+          }
+        }
+      }
+
+      const tone: 'allPaid' | 'overdue' | 'pending' | 'empty' =
+        eligible === 0
+          ? 'empty'
+          : paid === eligible
+            ? 'allPaid'
+            : anyOverdue
+              ? 'overdue'
+              : 'pending';
+
+      return { monthKey: mKey, shortLabel: formatShortMonthPT(mKey), tone };
+    });
+
+    return { semesterReceived, paidSlots, totalSlots, monthIndicators };
+  }, [resolvedList, semesterInfo]);
 
   const filteredList = useMemo(() => {
     return resolvedList.filter((item) => {
@@ -345,6 +420,105 @@ export function PaymentsTab({
     [students, editingBillingStudentId],
   );
 
+  const editingRecordResolved = useMemo(
+    () =>
+      editingRecordTarget
+        ? resolvedList.find((r) => r.student.id === editingRecordTarget.studentId) || null
+        : null,
+    [resolvedList, editingRecordTarget],
+  );
+
+  const handleSavePaymentRecord = (
+    studentId: string,
+    targetMonthKey: string,
+    record: StudentPaymentRecord,
+    coverRemainingMonths?: string[],
+  ) => {
+    const target = students.find((s) => s.id === studentId);
+    if (!target) return;
+    const nextRecords = { ...(target.paymentRecords || {}) };
+    nextRecords[targetMonthKey] = record;
+
+    if (
+      record.status === 'paid' &&
+      coverRemainingMonths &&
+      coverRemainingMonths.length > 0
+    ) {
+      for (const remMonth of coverRemainingMonths) {
+        const covered: StudentPaymentRecord = {
+          status: 'paid',
+          paidAt: record.paidAt || getTodayLocalISO(),
+          amountPaid: 0,
+          note: `Quitado à vista em ${formatShortMonthPT(targetMonthKey)}`,
+        };
+        if (record.paymentMethod) {
+          covered.paymentMethod = record.paymentMethod;
+        }
+        nextRecords[remMonth] = covered;
+      }
+    }
+
+    onUpdateStudent(
+      {
+        ...target,
+        paymentRecords: nextRecords,
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+    setEditingRecordTarget(null);
+    onNotify(
+      `Pagamento de ${target.name} (${formatShortMonthPT(targetMonthKey)}) salvo!`,
+    );
+  };
+
+  const renderSemesterMonthsGrid = (item: ResolvedStudentBilling) => (
+    <div className="space-y-1 pt-2 border-t border-stone-100">
+      <div className="flex items-center justify-between text-[10px] font-semibold text-stone-400">
+        <span>Meses do semestre ({semesterInfo.shortLabel})</span>
+        <span>Toque para editar/dar OK</span>
+      </div>
+      <div className="grid grid-cols-6 gap-1">
+        {semesterInfo.months.map((mKey) => {
+          const rec = item.student.paymentRecords?.[mKey];
+          const paid = rec?.status === 'paid';
+          const beforeStart = Boolean(
+            item.student.startedMonth && mKey < item.student.startedMonth,
+          );
+          const overdue =
+            !paid && !beforeStart && isPaymentOverdue(mKey, item.dueDay, false);
+          const isSelected = mKey === monthKey;
+
+          return (
+            <button
+              key={mKey}
+              type="button"
+              onClick={() =>
+                setEditingRecordTarget({
+                  studentId: item.student.id,
+                  monthKey: mKey,
+                })
+              }
+              aria-label={`Editar pagamento de ${item.student.name} em ${formatMonthLabelBR(mKey)}`}
+              className={`min-h-[34px] rounded-xl text-[11px] font-bold border transition cursor-pointer flex items-center justify-center gap-0.5 ${
+                paid
+                  ? 'bg-emerald-100 text-emerald-900 border-emerald-300 hover:bg-emerald-200/80'
+                  : overdue
+                    ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                    : beforeStart
+                      ? 'bg-stone-50/50 text-stone-400 border-stone-200/60 hover:bg-stone-100'
+                      : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-amber-50'
+              } ${isSelected ? 'ring-2 ring-amber-500/80 ring-offset-1' : ''}`}
+            >
+              <span>{formatShortMonthPT(mKey)}</span>
+              {paid ? <span>✓</span> : overdue ? <span>!</span> : null}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
   const toggleStudentPaid = (item: ResolvedStudentBilling) => {
     const nextRecords = { ...(item.student.paymentRecords || {}) };
     const nextRecord: StudentPaymentRecord = item.isPaid
@@ -372,11 +546,13 @@ export function PaymentsTab({
   };
 
   const toggleFamilyPaid = (group: BillingGroup) => {
-    const allPaid = group.members.every((m) => m.isPaid);
+    const configuredMembers = group.members.filter((m) => m.hasBilling);
+    if (configuredMembers.length === 0) return;
+    const allPaid = configuredMembers.every((m) => m.isPaid);
     const today = getTodayLocalISO();
     const now = new Date().toISOString();
 
-    const updated = group.members.map((item) => {
+    const updated = configuredMembers.map((item) => {
       const nextRecords = { ...(item.student.paymentRecords || {}) };
       nextRecords[monthKey] = allPaid
         ? { status: 'pending' }
@@ -514,42 +690,80 @@ export function PaymentsTab({
         </div>
       </div>
 
-      {/* Seletor de Mês + Resumo Financeiro */}
-      <div className="bg-white rounded-3xl border border-stone-200/80 p-4 space-y-4 shadow-2xs">
+      {/* Seletor de Semestre (Fev–Jul / Ago–Jan) + Meses + Resumo Financeiro */}
+      <div className="bg-white rounded-3xl border border-stone-200/80 p-4 space-y-3.5 shadow-2xs">
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={() => setMonthKey((prev) => shiftMonthKey(prev, -1))}
-            aria-label="Mês anterior"
-            className="w-10 h-10 rounded-2xl border border-stone-200 hover:bg-stone-50 flex items-center justify-center text-stone-700 cursor-pointer"
+            onClick={() => setMonthKey(semesterInfo.prevSemesterMonthKey)}
+            aria-label="Semestre anterior"
+            className="w-10 h-10 rounded-2xl border border-stone-200 hover:bg-stone-50 flex items-center justify-center text-stone-700 shrink-0 cursor-pointer"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
 
-          <div className="flex items-center gap-2 text-center">
-            <Calendar className="w-4 h-4 text-amber-600" />
-            <span className="text-base font-extrabold text-stone-900">
-              {formatMonthLabelBR(monthKey)}
-            </span>
-            {monthKey !== currentMonthKey && (
-              <button
-                type="button"
-                onClick={() => setMonthKey(currentMonthKey)}
-                className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 hover:bg-amber-200 cursor-pointer"
-              >
-                Mês atual
-              </button>
-            )}
+          <div className="text-center min-w-0">
+            <div className="inline-flex items-center gap-1.5 justify-center">
+              <Calendar className="w-4 h-4 text-amber-600 shrink-0" />
+              <span className="text-sm sm:text-base font-extrabold text-stone-900">
+                {semesterInfo.shortLabel}
+              </span>
+            </div>
+            <div className="flex items-center justify-center gap-1.5 mt-0.5">
+              <span className="text-xs font-semibold text-stone-500">
+                {formatMonthLabelBR(monthKey)}
+              </span>
+              {monthKey !== currentMonthKey && (
+                <button
+                  type="button"
+                  onClick={() => setMonthKey(currentMonthKey)}
+                  className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 hover:bg-amber-200 cursor-pointer"
+                >
+                  Mês atual
+                </button>
+              )}
+            </div>
           </div>
 
           <button
             type="button"
-            onClick={() => setMonthKey((prev) => shiftMonthKey(prev, 1))}
-            aria-label="Próximo mês"
-            className="w-10 h-10 rounded-2xl border border-stone-200 hover:bg-stone-50 flex items-center justify-center text-stone-700 cursor-pointer"
+            onClick={() => setMonthKey(semesterInfo.nextSemesterMonthKey)}
+            aria-label="Próximo semestre"
+            className="w-10 h-10 rounded-2xl border border-stone-200 hover:bg-stone-50 flex items-center justify-center text-stone-700 shrink-0 cursor-pointer"
           >
             <ChevronRight className="w-5 h-5" />
           </button>
+        </div>
+
+        {/* Faixa de 6 meses do semestre */}
+        <div className="grid grid-cols-6 gap-1.5">
+          {semesterSummary.monthIndicators.map((ind) => {
+            const selected = ind.monthKey === monthKey;
+            const dotClass =
+              ind.tone === 'allPaid'
+                ? 'bg-emerald-500'
+                : ind.tone === 'overdue'
+                  ? 'bg-rose-500'
+                  : ind.tone === 'pending'
+                    ? 'bg-amber-400'
+                    : 'bg-stone-300';
+            return (
+              <button
+                key={ind.monthKey}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => setMonthKey(ind.monthKey)}
+                className={`min-h-[38px] rounded-2xl text-xs font-bold border transition flex items-center justify-center gap-1 cursor-pointer ${
+                  selected
+                    ? 'bg-stone-900 text-white border-stone-900 shadow-2xs'
+                    : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                }`}
+              >
+                <span>{ind.shortLabel}</span>
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`} />
+              </button>
+            );
+          })}
         </div>
 
         <div className="grid grid-cols-3 gap-2 sm:gap-3">
@@ -596,6 +810,19 @@ export function PaymentsTab({
               style={{ width: `${summary.percent}%` }}
             />
           </div>
+          {semesterSummary.totalSlots > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-1 pt-1 text-[11px] text-stone-500">
+              <span>
+                Recebido no semestre ({semesterInfo.shortLabel}):{' '}
+                <strong className="text-stone-800">
+                  {formatCurrencyBRL(semesterSummary.semesterReceived)}
+                </strong>
+              </span>
+              <span className="font-semibold text-emerald-700">
+                {semesterSummary.paidSlots}/{semesterSummary.totalSlots} OK
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -776,99 +1003,122 @@ export function PaymentsTab({
                     {group.members.map((item) => {
                       const pkgBadge = formatPackageBadge(item);
                       return (
-                        <div
-                          key={item.student.id}
-                          className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                        >
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
+                        <div key={item.student.id} className="p-4 space-y-2.5">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onSelectStudent(item.student.id)}
+                                  className="font-bold text-sm text-stone-900 hover:text-amber-700 text-left cursor-pointer"
+                                >
+                                  {item.student.name}
+                                </button>
+                                <span
+                                  className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${getPlanBadgeClass(item.plan)}`}
+                                >
+                                  {item.plan}
+                                </span>
+                                {pkgBadge && (
+                                  <span className="inline-flex items-center rounded-full bg-stone-100 border border-stone-200 px-2 py-0.5 text-[10px] font-semibold text-stone-700">
+                                    {pkgBadge}
+                                  </span>
+                                )}
+                                {item.isOverdue && (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                                    <AlertCircle className="w-3 h-3" />
+                                    Atrasado
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-stone-500">
+                                <span>{item.student.durationMinutes} min</span>
+                                <span>•</span>
+                                <span className="font-bold text-amber-800 bg-amber-50 border border-amber-200/80 rounded-md px-1.5 py-0.5 text-[11px]">
+                                  {formatCurrencyBRL(item.pricePerLesson)}/aula
+                                </span>
+                                <span>•</span>
+                                <span>Vence dia {item.dueDay}</span>
+                                <span>•</span>
+                                <span className="font-bold text-stone-800">
+                                  {formatCurrencyBRL(
+                                    item.isPaid ? item.effectivePaidAmount : item.finalAmount,
+                                  )}
+                                </span>
+                                {item.installments > 1 && (
+                                  <span className="text-[11px] text-stone-500">
+                                    (total {formatCurrencyBRL(item.finalAmount * item.installments)})
+                                  </span>
+                                )}
+                                {item.discountPercent > 0 && (
+                                  <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-1.5 py-0.2">
+                                    -{item.discountPercent}%
+                                  </span>
+                                )}
+                                {item.isPaid && item.paidAt && (
+                                  <span className="text-[11px] text-emerald-700 font-semibold">
+                                    Pago em {formatDateBR(item.paidAt)}
+                                    {item.paymentMethod ? ` • ${item.paymentMethod}` : ''}
+                                  </span>
+                                )}
+                                {item.isPaid && item.note && (
+                                  <span className="text-[11px] text-stone-500 italic">
+                                    ({item.note})
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
                               <button
                                 type="button"
-                                onClick={() => onSelectStudent(item.student.id)}
-                                className="font-bold text-sm text-stone-900 hover:text-amber-700 text-left cursor-pointer"
+                                onClick={() => toggleStudentPaid(item)}
+                                className={`min-h-[34px] rounded-xl px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1 border cursor-pointer ${
+                                  item.isPaid
+                                    ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                    : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
+                                }`}
                               >
-                                {item.student.name}
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>{item.isPaid ? 'Pago' : 'Pendente'}</span>
                               </button>
-                              <span
-                                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${getPlanBadgeClass(item.plan)}`}
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingRecordTarget({
+                                    studentId: item.student.id,
+                                    monthKey,
+                                  })
+                                }
+                                aria-label={`Editar pagamento de ${item.student.name} em ${formatMonthLabelBR(monthKey)}`}
+                                className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-emerald-700 flex items-center justify-center cursor-pointer"
                               >
-                                {item.plan}
-                              </span>
-                              {pkgBadge && (
-                                <span className="inline-flex items-center rounded-full bg-stone-100 border border-stone-200 px-2 py-0.5 text-[10px] font-semibold text-stone-700">
-                                  {pkgBadge}
-                                </span>
-                              )}
-                              {item.isOverdue && (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-700">
-                                  <AlertCircle className="w-3 h-3" />
-                                  Atrasado
-                                </span>
-                              )}
-                            </div>
+                                <CalendarCheck className="w-4 h-4" />
+                              </button>
 
-                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-stone-500">
-                              <span>{item.student.durationMinutes} min</span>
-                              <span>•</span>
-                              <span className="font-bold text-amber-800 bg-amber-50 border border-amber-200/80 rounded-md px-1.5 py-0.5 text-[11px]">
-                                {formatCurrencyBRL(item.pricePerLesson)}/aula
-                              </span>
-                              <span>•</span>
-                              <span>Vence dia {item.dueDay}</span>
-                              <span>•</span>
-                              <span className="font-bold text-stone-800">
-                                {formatCurrencyBRL(item.finalAmount)}
-                              </span>
-                              {item.installments > 1 && (
-                                <span className="text-[11px] text-stone-500">
-                                  (total {formatCurrencyBRL(item.finalAmount * item.installments)})
-                                </span>
-                              )}
-                              {item.discountPercent > 0 && (
-                                <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-1.5 py-0.2">
-                                  -{item.discountPercent}%
-                                </span>
-                              )}
-                              {item.isPaid && item.paidAt && (
-                                <span className="text-[11px] text-emerald-700 font-semibold">
-                                  Pago em {formatDateBR(item.paidAt)}
-                                </span>
-                              )}
+                              <button
+                                type="button"
+                                onClick={() => setCalculatorStudentId(item.student.id)}
+                                aria-label={`Calcular desconto para ${item.student.name}`}
+                                className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-indigo-700 flex items-center justify-center cursor-pointer"
+                              >
+                                <Calculator className="w-4 h-4" />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setEditingBillingStudentId(item.student.id)}
+                                aria-label={`Editar cobrança de ${item.student.name}`}
+                                className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-amber-700 flex items-center justify-center cursor-pointer"
+                              >
+                                <Edit3 className="w-4 h-4" />
+                              </button>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => toggleStudentPaid(item)}
-                              className={`min-h-[34px] rounded-xl px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1 border cursor-pointer ${
-                                item.isPaid
-                                  ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                                  : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
-                              }`}
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>{item.isPaid ? 'Pago' : 'Pendente'}</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => setCalculatorStudentId(item.student.id)}
-                              aria-label={`Calcular desconto para ${item.student.name}`}
-                              className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-indigo-700 flex items-center justify-center cursor-pointer"
-                            >
-                              <Calculator className="w-4 h-4" />
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => setEditingBillingStudentId(item.student.id)}
-                              aria-label={`Editar cobrança de ${item.student.name}`}
-                              className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-amber-700 flex items-center justify-center cursor-pointer"
-                            >
-                              <Edit3 className="w-4 h-4" />
-                            </button>
-                          </div>
+                          {item.hasBilling && renderSemesterMonthsGrid(item)}
                         </div>
                       );
                     })}
@@ -893,11 +1143,18 @@ export function PaymentsTab({
                       >
                         {item.student.name}
                       </button>
+                      {item.student.billing?.plan && (
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${getPlanBadgeClass(item.student.billing.plan)}`}
+                        >
+                          {item.student.billing.plan}
+                        </span>
+                      )}
                       <span className="inline-flex items-center rounded-full bg-stone-100 border border-stone-200 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
                         {item.student.durationMinutes} min
                       </span>
                       <span className="inline-flex items-center rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
-                        Sem plano configurado
+                        Valores pendentes
                       </span>
                     </div>
                     <p className="text-xs text-stone-500">
@@ -990,20 +1247,28 @@ export function PaymentsTab({
                           <span>•</span>
                           <span className="text-emerald-700 font-semibold">
                             Pago em {formatDateBR(item.paidAt)}
+                            {item.paymentMethod ? ` • ${item.paymentMethod}` : ''}
                           </span>
                         </>
+                      )}
+                      {item.isPaid && item.note && (
+                        <span className="text-[11px] text-stone-500 italic">
+                          ({item.note})
+                        </span>
                       )}
                     </div>
                   </div>
 
                   <div className="text-right shrink-0">
-                    {item.discountPercent > 0 && (
+                    {item.discountPercent > 0 && !item.isPaid && (
                       <p className="text-[11px] text-stone-400 line-through">
                         {formatCurrencyBRL(item.baseAmount)}
                       </p>
                     )}
                     <p className="text-base font-extrabold text-stone-900">
-                      {formatCurrencyBRL(item.finalAmount)}
+                      {formatCurrencyBRL(
+                        item.isPaid ? item.effectivePaidAmount : item.finalAmount,
+                      )}
                     </p>
                     {item.discountPercent > 0 && (
                       <span className="inline-flex items-center rounded-md bg-emerald-100 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
@@ -1014,18 +1279,35 @@ export function PaymentsTab({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-100">
-                  <button
-                    type="button"
-                    onClick={() => toggleStudentPaid(item)}
-                    className={`min-h-[38px] rounded-xl px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 border transition cursor-pointer ${
-                      item.isPaid
-                        ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
-                        : 'bg-stone-900 text-white border-stone-900 hover:bg-stone-800'
-                    }`}
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>{item.isPaid ? 'Pago' : 'Marcar pago'}</span>
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleStudentPaid(item)}
+                      className={`min-h-[38px] rounded-xl px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 border transition cursor-pointer ${
+                        item.isPaid
+                          ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
+                          : 'bg-stone-900 text-white border-stone-900 hover:bg-stone-800'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>{item.isPaid ? 'Pago' : 'Marcar pago'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingRecordTarget({
+                          studentId: item.student.id,
+                          monthKey,
+                        })
+                      }
+                      aria-label={`Editar pagamento de ${item.student.name} em ${formatMonthLabelBR(monthKey)}`}
+                      className="min-h-[38px] rounded-xl border border-stone-200 bg-white hover:bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-700 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <CalendarCheck className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Editar</span>
+                    </button>
+                  </div>
 
                   <div className="flex items-center gap-1.5">
                     <button
@@ -1056,6 +1338,8 @@ export function PaymentsTab({
                     </button>
                   </div>
                 </div>
+
+                {renderSemesterMonthsGrid(item)}
               </div>
             );
           })}
@@ -1101,6 +1385,28 @@ export function PaymentsTab({
         onClose={() => setIsPinModalOpen(false)}
         onSavePin={onUpdatePaymentPin}
       />
+
+      {editingRecordTarget && editingRecordResolved && (
+        <PaymentRecordModal
+          isOpen
+          student={editingRecordResolved.student}
+          monthKey={editingRecordTarget.monthKey}
+          expectedAmount={
+            editingRecordResolved.hasBilling ? editingRecordResolved.finalAmount : 0
+          }
+          isCashSemesterPackage={
+            editingRecordResolved.plan === 'Pacote Semestral' &&
+            editingRecordResolved.paymentCondition === 'À vista'
+          }
+          semesterMonths={getSemesterInfo(editingRecordTarget.monthKey).months}
+          semesterLabel={getSemesterInfo(editingRecordTarget.monthKey).shortLabel}
+          onClose={() => setEditingRecordTarget(null)}
+          onSave={handleSavePaymentRecord}
+          onCopyReceipt={(text) => {
+            void copyReminder(text);
+          }}
+        />
+      )}
     </div>
   );
 }
