@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import { Check, UserPlus, Users, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Cake, Calendar, Check, UserPlus, Users, X } from 'lucide-react';
 import type {
   DayOfWeek,
   FamilyRelation,
   InstrumentType,
+  PaymentCondition,
   PaymentDefaults,
   PaymentPlan,
   Student,
@@ -14,23 +15,35 @@ import {
   DURATION_OPTIONS,
   FAMILY_RELATIONS,
   INSTRUMENT_TYPES,
+  MONTH_NAMES_PT,
+  PAYMENT_CONDITIONS,
   PAYMENT_PLANS,
+  calculateAgeFromBirthDate,
   calculateDiscountedAmount,
+  computePlanPricing,
+  formatCurrencyBRL,
+  formatTimeWithTeacher,
+  getCurrentMonthKey,
+  getTodayLocalISO,
 } from '../utils/date';
 
 export interface StudentFormValues {
   name: string;
+  birthDate: string;
   age: number | '';
+  startedMonth: string;
   lessonTypes: InstrumentType[];
   dayOfWeek: DayOfWeek;
   time: string;
   durationMinutes: number;
   billing: StudentBilling;
+  linkedStudentId?: string;
 }
 
 interface StudentFormModalProps {
   isOpen: boolean;
   initialStudent?: Student | null;
+  otherStudents: Student[];
   paymentDefaults: PaymentDefaults;
   existingGuardians: string[];
   onClose: () => void;
@@ -40,31 +53,59 @@ interface StudentFormModalProps {
 export function StudentFormModal({
   isOpen,
   initialStudent,
+  otherStudents,
   paymentDefaults,
   existingGuardians,
   onClose,
   onSave,
 }: StudentFormModalProps) {
   const [name, setName] = useState('');
-  const [age, setAge] = useState<string>('');
+  const [birthDate, setBirthDate] = useState('');
+  const [startMonthNum, setStartMonthNum] = useState('01');
+  const [startYearNum, setStartYearNum] = useState('2026');
   const [lessonTypes, setLessonTypes] = useState<InstrumentType[]>(['Violão']);
   const [dayOfWeek, setDayOfWeek] = useState<DayOfWeek>('Quarta-feira');
   const [time, setTime] = useState('15:30');
   const [durationMinutes, setDurationMinutes] = useState<number>(40);
 
-  const [plan, setPlan] = useState<PaymentPlan>('Pacote Mensal');
+  const [plan, setPlan] = useState<PaymentPlan>('Pacote Semestral');
+  const [packageLessonsText, setPackageLessonsText] = useState<string>('20');
+  const [paymentCondition, setPaymentCondition] = useState<PaymentCondition>('6x');
+  const [remainingMonthsText, setRemainingMonthsText] = useState<string>('4');
   const [baseAmountText, setBaseAmountText] = useState<string>('');
   const [dueDayText, setDueDayText] = useState<string>('10');
+  const [linkedStudentId, setLinkedStudentId] = useState<string>('');
   const [guardianName, setGuardianName] = useState<string>('');
   const [familyRelation, setFamilyRelation] = useState<FamilyRelation>('Individual');
 
   const [error, setError] = useState<string | null>(null);
 
+  const yearOptions = useMemo(() => {
+    const currentYear = new Date().getFullYear();
+    const list: number[] = [];
+    for (let y = currentYear + 1; y >= 2015; y--) {
+      list.push(y);
+    }
+    return list;
+  }, []);
+
   useEffect(() => {
     if (!isOpen) return;
+    const currentMonthKey = getCurrentMonthKey();
+    const [curY, curM] = currentMonthKey.split('-');
+
     if (initialStudent) {
       setName(initialStudent.name);
-      setAge(initialStudent.age === '' ? '' : String(initialStudent.age));
+      setBirthDate(initialStudent.birthDate || '');
+      if (initialStudent.startedMonth && /^\d{4}-\d{2}$/.test(initialStudent.startedMonth)) {
+        const [sy, sm] = initialStudent.startedMonth.split('-');
+        setStartYearNum(sy);
+        setStartMonthNum(sm);
+      } else {
+        setStartYearNum(curY);
+        setStartMonthNum(curM);
+      }
+
       setLessonTypes(
         initialStudent.lessonTypes.length > 0
           ? initialStudent.lessonTypes
@@ -72,37 +113,118 @@ export function StudentFormModal({
       );
       setDayOfWeek(initialStudent.dayOfWeek);
       setTime(initialStudent.time || '15:30');
-      setDurationMinutes(initialStudent.durationMinutes === 30 ? 30 : 40);
+      const dur = initialStudent.durationMinutes === 30 ? 30 : 40;
+      setDurationMinutes(dur);
 
-      const currentPlan = initialStudent.billing?.plan || 'Pacote Mensal';
-      const currentBase =
-        typeof initialStudent.billing?.baseAmount === 'number'
-          ? initialStudent.billing.baseAmount
-          : paymentDefaults[currentPlan];
+      const currentPlan = initialStudent.billing?.plan || 'Pacote Semestral';
+      const lessonsCount =
+        initialStudent.billing?.packageLessons || paymentDefaults.packageLessonCount || 20;
+      const cond = initialStudent.billing?.paymentCondition || '6x';
+      const instCount = initialStudent.billing?.installments || 4;
+      const computed = computePlanPricing(
+        dur,
+        currentPlan,
+        paymentDefaults,
+        lessonsCount,
+        cond,
+        instCount,
+      );
+
       setPlan(currentPlan);
-      setBaseAmountText(String(currentBase));
+      setPackageLessonsText(String(lessonsCount));
+      setPaymentCondition(cond);
+      setRemainingMonthsText(String(instCount));
+      setBaseAmountText(
+        String(
+          typeof initialStudent.billing?.baseAmount === 'number'
+            ? initialStudent.billing.baseAmount
+            : computed.baseAmount,
+        ),
+      );
       setDueDayText(String(initialStudent.billing?.dueDay || 10));
+
+      const existingGroupId = initialStudent.billing?.familyGroupId;
+      const matchedSibling = existingGroupId
+        ? otherStudents.find((s) => s.billing?.familyGroupId === existingGroupId)
+        : undefined;
+      setLinkedStudentId(matchedSibling?.id || '');
       setGuardianName(initialStudent.billing?.guardianName || '');
       setFamilyRelation(initialStudent.billing?.familyRelation || 'Individual');
     } else {
       setName('');
-      setAge('');
+      setBirthDate('');
+      setStartYearNum(curY);
+      setStartMonthNum(curM);
       setLessonTypes(['Violão']);
       setDayOfWeek('Quarta-feira');
       setTime('15:30');
       setDurationMinutes(40);
 
-      const defaultPlan: PaymentPlan = 'Pacote Mensal';
+      const defaultPlan: PaymentPlan = 'Pacote Semestral';
+      const defaultLessons = paymentDefaults.packageLessonCount || 20;
+      const computed = computePlanPricing(
+        40,
+        defaultPlan,
+        paymentDefaults,
+        defaultLessons,
+        '6x',
+        4,
+      );
       setPlan(defaultPlan);
-      setBaseAmountText(String(paymentDefaults[defaultPlan]));
+      setPackageLessonsText(String(defaultLessons));
+      setPaymentCondition('6x');
+      setRemainingMonthsText('4');
+      setBaseAmountText(String(computed.baseAmount));
       setDueDayText('10');
+      setLinkedStudentId('');
       setGuardianName('');
       setFamilyRelation('Individual');
     }
     setError(null);
-  }, [isOpen, initialStudent, paymentDefaults]);
+  }, [isOpen, initialStudent, otherStudents, paymentDefaults]);
 
   if (!isOpen) return null;
+
+  const startedMonthISO = `${startYearNum}-${startMonthNum}`;
+  const liveAge = calculateAgeFromBirthDate(birthDate);
+  const displayAgePreview =
+    liveAge !== '' ? liveAge : initialStudent?.age ?? '';
+  const tenurePreview = formatTimeWithTeacher(startedMonthISO);
+
+  const parsedLessons = Math.max(
+    1,
+    Math.round(Number(packageLessonsText) || paymentDefaults.packageLessonCount || 20),
+  );
+  const parsedRemaining = Math.max(
+    1,
+    Math.min(12, Math.round(Number(remainingMonthsText) || 4)),
+  );
+  const livePricing = computePlanPricing(
+    durationMinutes,
+    plan,
+    paymentDefaults,
+    parsedLessons,
+    paymentCondition,
+    parsedRemaining,
+  );
+
+  const recalculateBase = (
+    nextDur: number,
+    nextPlan: PaymentPlan,
+    nextLessons: number,
+    nextCond: PaymentCondition,
+    nextRem: number,
+  ) => {
+    const calc = computePlanPricing(
+      nextDur,
+      nextPlan,
+      paymentDefaults,
+      nextLessons,
+      nextCond,
+      nextRem,
+    );
+    setBaseAmountText(String(calc.baseAmount));
+  };
 
   const toggleLessonType = (type: InstrumentType) => {
     setError(null);
@@ -111,9 +233,17 @@ export function StudentFormModal({
     );
   };
 
-  const handleSelectPlan = (selectedPlan: PaymentPlan) => {
-    setPlan(selectedPlan);
-    setBaseAmountText(String(paymentDefaults[selectedPlan]));
+  const handleLinkStudentChange = (targetId: string) => {
+    setLinkedStudentId(targetId);
+    if (!targetId) return;
+    const sibling = otherStudents.find((s) => s.id === targetId);
+    if (!sibling) return;
+    if (!guardianName.trim() && sibling.billing?.guardianName) {
+      setGuardianName(sibling.billing.guardianName);
+    }
+    if (familyRelation === 'Individual') {
+      setFamilyRelation('Irmãos');
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -127,16 +257,24 @@ export function StudentFormModal({
       return;
     }
 
-    const parsedAge = age.trim() === '' ? '' : Math.max(1, Math.min(120, Number(age) || 0));
-    const parsedBase = Math.max(
-      0,
-      Number(baseAmountText.replace(',', '.')) || 0,
-    );
+    const computedAge = calculateAgeFromBirthDate(birthDate);
+    const finalAge: number | '' =
+      computedAge !== ''
+        ? computedAge
+        : initialStudent && typeof initialStudent.age === 'number'
+          ? initialStudent.age
+          : '';
+
+    const parsedBase = Math.max(0, Number(baseAmountText.replace(',', '.')) || 0);
     const existingDiscount = initialStudent?.billing?.discountPercent || 0;
     const parsedDueDay = Math.max(1, Math.min(31, Math.round(Number(dueDayText) || 10)));
 
     const billing: StudentBilling = {
       plan,
+      packageLessons: livePricing.lessons,
+      paymentCondition: plan === 'Pacote Semestral' ? paymentCondition : 'À vista',
+      installments: livePricing.installments,
+      packageTotalAmount: livePricing.packageTotalAmount,
       baseAmount: parsedBase,
       discountPercent: existingDiscount,
       finalAmount: calculateDiscountedAmount(parsedBase, existingDiscount),
@@ -146,16 +284,22 @@ export function StudentFormModal({
     if (guardianName.trim()) {
       billing.guardianName = guardianName.trim();
     }
+    if (initialStudent?.billing?.familyGroupId && linkedStudentId) {
+      billing.familyGroupId = initialStudent.billing.familyGroupId;
+    }
 
     onSave(
       {
         name: name.trim(),
-        age: parsedAge === 0 ? '' : parsedAge,
+        birthDate,
+        age: finalAge,
+        startedMonth: startedMonthISO,
         lessonTypes,
         dayOfWeek,
         time: time || '15:00',
         durationMinutes,
         billing,
+        linkedStudentId,
       },
       initialStudent?.id,
     );
@@ -184,8 +328,8 @@ export function StudentFormModal({
         </div>
 
         <form onSubmit={handleSubmit} className="overflow-y-auto p-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="sm:col-span-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
               <label className="block text-xs font-semibold text-stone-700 mb-1.5">
                 Nome do Aluno *
               </label>
@@ -202,17 +346,70 @@ export function StudentFormModal({
                 required
               />
             </div>
+
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1.5">Idade</label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-semibold text-stone-700">
+                  Data de nascimento
+                </label>
+                {displayAgePreview !== '' && (
+                  <span className="text-[11px] font-bold text-amber-700 inline-flex items-center gap-1">
+                    <Cake className="w-3 h-3" />
+                    {displayAgePreview} {displayAgePreview === 1 ? 'ano' : 'anos'}
+                  </span>
+                )}
+              </div>
               <input
-                type="number"
-                min={1}
-                max={120}
-                value={age}
-                onChange={(e) => setAge(e.target.value)}
-                placeholder="Ex: 14"
+                type="date"
+                max={getTodayLocalISO()}
+                value={birthDate}
+                onChange={(e) => setBirthDate(e.target.value)}
                 className="w-full min-h-[46px] rounded-2xl border border-stone-200 px-3.5 py-2.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
               />
+            </div>
+          </div>
+
+          {/* Mês e Ano de Início */}
+          <div className="rounded-2xl bg-stone-50 border border-stone-200/80 p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-stone-700 flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5 text-amber-600" />
+                <span>Início das aulas comigo</span>
+              </label>
+              {tenurePreview && (
+                <span className="text-[11px] font-bold text-amber-800 bg-amber-100/80 px-2 py-0.5 rounded-full">
+                  {tenurePreview}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={startMonthNum}
+                aria-label="Mês de início"
+                onChange={(e) => setStartMonthNum(e.target.value)}
+                className="w-full min-h-[42px] rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-amber-500"
+              >
+                {MONTH_NAMES_PT.map((mName, idx) => {
+                  const val = String(idx + 1).padStart(2, '0');
+                  return (
+                    <option key={val} value={val}>
+                      {mName}
+                    </option>
+                  );
+                })}
+              </select>
+              <select
+                value={startYearNum}
+                aria-label="Ano de início"
+                onChange={(e) => setStartYearNum(e.target.value)}
+                className="w-full min-h-[42px] rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-amber-500"
+              >
+                {yearOptions.map((y) => (
+                  <option key={y} value={String(y)}>
+                    {y}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -292,21 +489,30 @@ export function StudentFormModal({
                   <button
                     key={mins}
                     type="button"
-                    onClick={() => setDurationMinutes(mins)}
+                    onClick={() => {
+                      setDurationMinutes(mins);
+                      recalculateBase(
+                        mins,
+                        plan,
+                        parsedLessons,
+                        paymentCondition,
+                        parsedRemaining,
+                      );
+                    }}
                     className={`min-h-[44px] rounded-2xl text-sm font-semibold border transition cursor-pointer ${
                       selected
                         ? 'bg-stone-900 text-white border-stone-900'
                         : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
                     }`}
                   >
-                    {mins} min
+                    {mins} min ({formatCurrencyBRL(mins === 30 ? paymentDefaults.lesson30Min : paymentDefaults.lesson40Min)})
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {/* Plano e Família */}
+          {/* Plano, Parcelamento e Família */}
           <div className="rounded-3xl bg-stone-50/90 border border-stone-200/80 p-4 space-y-3.5">
             <div className="flex items-center gap-2">
               <Users className="w-4 h-4 text-amber-600" />
@@ -327,7 +533,16 @@ export function StudentFormModal({
                       key={item}
                       type="button"
                       aria-pressed={selected}
-                      onClick={() => handleSelectPlan(item)}
+                      onClick={() => {
+                        setPlan(item);
+                        recalculateBase(
+                          durationMinutes,
+                          item,
+                          parsedLessons,
+                          paymentCondition,
+                          parsedRemaining,
+                        );
+                      }}
                       className={`min-h-[42px] px-2 py-1.5 rounded-2xl text-[11px] sm:text-xs font-semibold border transition text-center cursor-pointer ${
                         selected
                           ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
@@ -341,10 +556,114 @@ export function StudentFormModal({
               </div>
             </div>
 
+            {plan === 'Pacote Semestral' && (
+              <div className="rounded-2xl bg-white border border-amber-200/80 p-3 space-y-3">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                      Aulas no pacote
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={60}
+                      value={packageLessonsText}
+                      onChange={(e) => {
+                        setPackageLessonsText(e.target.value);
+                        const nextLessons = Math.max(1, Math.round(Number(e.target.value) || 20));
+                        recalculateBase(
+                          durationMinutes,
+                          plan,
+                          nextLessons,
+                          paymentCondition,
+                          parsedRemaining,
+                        );
+                      }}
+                      className="w-full min-h-[40px] rounded-xl border border-stone-200 px-3 py-1.5 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    />
+                  </div>
+                  <div className="flex flex-col justify-end">
+                    <div className="rounded-xl bg-amber-50 px-3 py-2">
+                      <p className="text-[10px] font-semibold text-amber-800">Total do pacote</p>
+                      <p className="text-sm font-extrabold text-amber-900">
+                        {formatCurrencyBRL(livePricing.packageTotalAmount)}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-700 mb-1.5">
+                    Forma de pagamento
+                  </label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {PAYMENT_CONDITIONS.map((cond) => {
+                      const selected = paymentCondition === cond;
+                      return (
+                        <button
+                          key={cond}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => {
+                            setPaymentCondition(cond);
+                            recalculateBase(
+                              durationMinutes,
+                              plan,
+                              parsedLessons,
+                              cond,
+                              parsedRemaining,
+                            );
+                          }}
+                          className={`min-h-[38px] px-2 py-1 rounded-xl text-[11px] font-semibold border transition cursor-pointer ${
+                            selected
+                              ? 'bg-stone-900 text-white border-stone-900'
+                              : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                          }`}
+                        >
+                          {cond}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {paymentCondition === 'Meses restantes' && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                      Quantidade de meses restantes
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={12}
+                      value={remainingMonthsText}
+                      onChange={(e) => {
+                        setRemainingMonthsText(e.target.value);
+                        const nextRem = Math.max(
+                          1,
+                          Math.min(12, Math.round(Number(e.target.value) || 4)),
+                        );
+                        recalculateBase(
+                          durationMinutes,
+                          plan,
+                          parsedLessons,
+                          paymentCondition,
+                          nextRem,
+                        );
+                      }}
+                      className="w-full min-h-[40px] rounded-xl border border-stone-200 px-3 py-1.5 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-stone-700 mb-1">
-                  Valor padrão (R$)
+                  {livePricing.installments > 1
+                    ? `Valor da parcela (${livePricing.installments}x) R$`
+                    : 'Valor (R$)'}
                 </label>
                 <input
                   type="number"
@@ -371,9 +690,30 @@ export function StudentFormModal({
               </div>
             </div>
 
+            {otherStudents.length > 0 && (
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  Vincular com outro aluno (irmão / família)
+                </label>
+                <select
+                  value={linkedStudentId}
+                  onChange={(e) => handleLinkStudentChange(e.target.value)}
+                  className="w-full min-h-[44px] rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-amber-500"
+                >
+                  <option value="">Sem vínculo com outro aluno</option>
+                  {otherStudents.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                      {s.billing?.guardianName ? ` (Resp.: ${s.billing.guardianName})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div>
               <label className="block text-xs font-semibold text-stone-700 mb-1">
-                Nome da mãe / pai / responsável (agrupa irmãos)
+                Nome da mãe / pai / responsável (opcional)
               </label>
               <input
                 type="text"

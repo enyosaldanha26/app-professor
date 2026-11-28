@@ -1,11 +1,13 @@
 import {
   Award,
+  Cake,
   Calendar,
   CheckCircle2,
   Clock,
   Edit3,
   Music,
   RotateCcw,
+  Sparkles,
   User,
   X,
 } from 'lucide-react';
@@ -13,11 +15,14 @@ import type { Song, Student } from '../types';
 import {
   formatChordCountLabel,
   formatDateBR,
+  formatMonthLabelBR,
   formatSongLabel,
   formatTimeBR,
+  formatTimeWithTeacher,
   formatWeeksLabel,
   getInstrumentStyles,
   getPerformanceStyles,
+  getStudentAge,
 } from '../utils/date';
 
 interface StudentProfileModalProps {
@@ -42,14 +47,26 @@ export function StudentProfileModal({
   if (!isOpen) return null;
 
   const songMap = new Map(songs.map((s) => [s.id, s]));
+  const displayAge = getStudentAge(student);
+  const tenureLabel = formatTimeWithTeacher(student.startedMonth);
 
   const activeEntries = student.songProgress.filter(
     (entry) => entry.status === 'active' && songMap.has(entry.songId),
   );
 
+  const futureLibrarySongs = student.futureSongIds
+    .map((id) => songMap.get(id))
+    .filter((s): s is Song => Boolean(s));
+
   const completedEntries = student.songProgress
     .filter((entry) => entry.status === 'completed' && songMap.has(entry.songId))
     .sort((a, b) => (b.completedAt || '').localeCompare(a.completedAt || ''));
+
+  const hasAnyRepertoire =
+    activeEntries.length > 0 ||
+    futureLibrarySongs.length > 0 ||
+    student.futureSongsCustom.length > 0 ||
+    completedEntries.length > 0;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-stone-950/50 backdrop-blur-xs sm:p-4">
@@ -96,9 +113,9 @@ export function StudentProfileModal({
                   {student.name}
                 </p>
               </div>
-              {student.age !== '' && (
+              {displayAge !== '' && (
                 <span className="inline-flex items-center rounded-full bg-white border border-stone-200 px-3 py-1 text-xs font-bold text-stone-700">
-                  {student.age} {student.age === 1 ? 'ano' : 'anos'}
+                  {displayAge} {displayAge === 1 ? 'ano' : 'anos'}
                 </span>
               )}
             </div>
@@ -146,6 +163,33 @@ export function StudentProfileModal({
                 </p>
               </div>
             </div>
+
+            {(student.birthDate || student.startedMonth) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-stone-200/70">
+                {student.birthDate && (
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+                      Aniversário
+                    </p>
+                    <p className="text-xs font-bold text-stone-800 mt-0.5 flex items-center gap-1">
+                      <Cake className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>{formatDateBR(student.birthDate)}</span>
+                    </p>
+                  </div>
+                )}
+                {student.startedMonth && (
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+                      Início das aulas
+                    </p>
+                    <p className="text-xs font-bold text-stone-800 mt-0.5">
+                      {formatMonthLabelBR(student.startedMonth)}
+                      {tenureLabel ? ` (${tenureLabel})` : ''}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Seção Repertório */}
@@ -157,12 +201,12 @@ export function StudentProfileModal({
               <div>
                 <h3 className="text-base font-bold text-stone-900">Repertório</h3>
                 <p className="text-xs text-stone-500">
-                  Músicas trabalhadas e tempo desde o início
+                  Músicas trabalhadas, repertório futuro e tempo desde o início
                 </p>
               </div>
             </div>
 
-            {activeEntries.length === 0 && completedEntries.length === 0 ? (
+            {!hasAnyRepertoire ? (
               <div className="rounded-2xl border border-dashed border-stone-200 bg-stone-50/70 p-4 text-center">
                 <p className="text-sm text-stone-500">
                   Nenhuma música adicionada ao repertório deste aluno ainda.
@@ -223,6 +267,44 @@ export function StudentProfileModal({
                         </div>
                       );
                     })}
+                  </div>
+                )}
+
+                {/* Repertório Futuro */}
+                {(futureLibrarySongs.length > 0 || student.futureSongsCustom.length > 0) && (
+                  <div className="space-y-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 flex items-center gap-1">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                      <span>
+                        Repertório Futuro (
+                        {futureLibrarySongs.length + student.futureSongsCustom.length})
+                      </span>
+                    </p>
+                    <div className="space-y-1.5">
+                      {futureLibrarySongs.map((song) => (
+                        <div
+                          key={song.id}
+                          className="rounded-2xl border border-amber-200/70 bg-amber-50/50 px-3.5 py-2.5"
+                        >
+                          <p className="text-sm font-bold text-stone-900">
+                            {formatSongLabel(song)}
+                          </p>
+                          <p className="text-[11px] text-stone-500">
+                            {[song.instruments.join(' / '), song.level]
+                              .filter(Boolean)
+                              .join(' • ')}
+                          </p>
+                        </div>
+                      ))}
+                      {student.futureSongsCustom.map((item, idx) => (
+                        <div
+                          key={`${item}-${idx}`}
+                          className="rounded-2xl border border-amber-200/70 bg-amber-50/50 px-3.5 py-2.5 text-sm font-semibold text-stone-800"
+                        >
+                          {item}
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
 

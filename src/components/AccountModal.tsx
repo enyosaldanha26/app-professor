@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import {
   Cloud,
   Download,
+  KeyRound,
   LogOut,
   Settings2,
   Smartphone,
@@ -19,10 +20,12 @@ interface AccountModalProps {
   isFirebaseReady: boolean;
   syncStatus: SyncStatus;
   appData: AppData;
+  hasPaymentPin: boolean;
   onClose: () => void;
   onGoogleLogin: () => void;
   onOpenFirebaseConfig: () => void;
   onImportData: (data: AppData) => void;
+  onResetPaymentPin: () => void;
   onLogout: () => void;
   onNotify: (message: string) => void;
 }
@@ -34,10 +37,12 @@ export function AccountModal({
   isFirebaseReady,
   syncStatus,
   appData,
+  hasPaymentPin,
   onClose,
   onGoogleLogin,
   onOpenFirebaseConfig,
   onImportData,
+  onResetPaymentPin,
   onLogout,
   onNotify,
 }: AccountModalProps) {
@@ -186,6 +191,20 @@ export function AccountModal({
           </div>
 
           <div className="pt-1 space-y-2 border-t border-stone-100">
+            {hasPaymentPin && (
+              <button
+                type="button"
+                onClick={() => {
+                  onResetPaymentPin();
+                  onClose();
+                }}
+                className="w-full min-h-[44px] rounded-2xl hover:bg-amber-50 px-3.5 py-2.5 text-sm font-medium text-amber-800 flex items-center gap-2.5 cursor-pointer"
+              >
+                <KeyRound className="w-4 h-4 text-amber-600" />
+                <span>Redefinir senha do Pagamento</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {

@@ -5,6 +5,7 @@ import type {
   GuitarRole,
   InstrumentType,
   LessonRecord,
+  PaymentCondition,
   PaymentDefaults,
   PaymentPlan,
   Song,
@@ -58,6 +59,10 @@ function isValidPaymentPlan(value: unknown): value is PaymentPlan {
   );
 }
 
+function isValidPaymentCondition(value: unknown): value is PaymentCondition {
+  return value === 'À vista' || value === '6x' || value === 'Meses restantes';
+}
+
 function isValidFamilyRelation(value: unknown): value is FamilyRelation {
   return (
     value === 'Individual' ||
@@ -67,22 +72,27 @@ function isValidFamilyRelation(value: unknown): value is FamilyRelation {
   );
 }
 
-function normalizePaymentDefaults(raw?: Partial<PaymentDefaults> | null): PaymentDefaults {
+function normalizePaymentDefaults(
+  raw?: Partial<PaymentDefaults> & Record<string, unknown> | null,
+): PaymentDefaults {
   const numOrDefault = (val: unknown, fallback: number): number =>
     typeof val === 'number' && Number.isFinite(val) && val >= 0 ? val : fallback;
 
+  const legacyIndividual = raw?.['Aula Individual'];
   return {
-    'Pacote Semestral': numOrDefault(
-      raw?.['Pacote Semestral'],
-      DEFAULT_PAYMENT_VALUES['Pacote Semestral'],
+    lesson30Min: numOrDefault(raw?.lesson30Min, DEFAULT_PAYMENT_VALUES.lesson30Min),
+    lesson40Min: numOrDefault(
+      raw?.lesson40Min ?? legacyIndividual,
+      DEFAULT_PAYMENT_VALUES.lesson40Min,
     ),
-    'Pacote Mensal': numOrDefault(
-      raw?.['Pacote Mensal'],
-      DEFAULT_PAYMENT_VALUES['Pacote Mensal'],
-    ),
-    'Aula Individual': numOrDefault(
-      raw?.['Aula Individual'],
-      DEFAULT_PAYMENT_VALUES['Aula Individual'],
+    packageLessonCount: Math.max(
+      1,
+      Math.round(
+        numOrDefault(
+          raw?.packageLessonCount,
+          DEFAULT_PAYMENT_VALUES.packageLessonCount,
+        ),
+      ),
     ),
   };
 }
@@ -93,6 +103,7 @@ export function createEmptyAppData(): AppData {
     songs: [],
     customRhythms: [],
     paymentDefaults: { ...DEFAULT_PAYMENT_VALUES },
+    paymentPin: '',
     updatedAt: '',
   };
 }
@@ -229,6 +240,30 @@ function normalizeStudent(raw: Partial<Student>): Student {
     const b = raw.billing;
     const normalizedBilling: StudentBilling = {};
     if (isValidPaymentPlan(b.plan)) normalizedBilling.plan = b.plan;
+    if (
+      typeof b.packageLessons === 'number' &&
+      Number.isFinite(b.packageLessons) &&
+      b.packageLessons > 0
+    ) {
+      normalizedBilling.packageLessons = Math.round(b.packageLessons);
+    }
+    if (isValidPaymentCondition(b.paymentCondition)) {
+      normalizedBilling.paymentCondition = b.paymentCondition;
+    }
+    if (
+      typeof b.installments === 'number' &&
+      Number.isFinite(b.installments) &&
+      b.installments >= 1
+    ) {
+      normalizedBilling.installments = Math.min(12, Math.round(b.installments));
+    }
+    if (
+      typeof b.packageTotalAmount === 'number' &&
+      Number.isFinite(b.packageTotalAmount) &&
+      b.packageTotalAmount >= 0
+    ) {
+      normalizedBilling.packageTotalAmount = b.packageTotalAmount;
+    }
     if (typeof b.baseAmount === 'number' && Number.isFinite(b.baseAmount) && b.baseAmount >= 0) {
       normalizedBilling.baseAmount = b.baseAmount;
     }
@@ -256,6 +291,9 @@ function normalizeStudent(raw: Partial<Student>): Student {
     if (isValidFamilyRelation(b.familyRelation)) {
       normalizedBilling.familyRelation = b.familyRelation;
     }
+    if (b.familyGroupId && String(b.familyGroupId).trim()) {
+      normalizedBilling.familyGroupId = String(b.familyGroupId).trim();
+    }
     if (Object.keys(normalizedBilling).length > 0) {
       billing = normalizedBilling;
     }
@@ -279,7 +317,15 @@ function normalizeStudent(raw: Partial<Student>): Student {
   const normalizedStudent: Student = {
     id: String(raw.id || ''),
     name: String(raw.name || ''),
+    birthDate:
+      raw.birthDate && /^\d{4}-\d{2}-\d{2}$/.test(String(raw.birthDate))
+        ? String(raw.birthDate)
+        : '',
     age: typeof raw.age === 'number' && !Number.isNaN(raw.age) ? raw.age : '',
+    startedMonth:
+      raw.startedMonth && /^\d{4}-\d{2}$/.test(String(raw.startedMonth))
+        ? String(raw.startedMonth)
+        : '',
     lessonType: lessonTypes[0],
     lessonTypes,
     dayOfWeek: raw.dayOfWeek || 'Segunda-feira',
@@ -296,6 +342,10 @@ function normalizeStudent(raw: Partial<Student>): Student {
     nextLessonToLearn: Array.isArray(raw.nextLessonToLearn) ? raw.nextLessonToLearn.map(String) : [],
     nextLessonNotes: String(raw.nextLessonNotes || ''),
     nextLessonNothingNew: Boolean(raw.nextLessonNothingNew),
+    futureSongIds: Array.isArray(raw.futureSongIds) ? raw.futureSongIds.map(String) : [],
+    futureSongsCustom: Array.isArray(raw.futureSongsCustom)
+      ? raw.futureSongsCustom.map(String).filter(Boolean)
+      : [],
     history: Array.isArray(raw.history) ? raw.history.map(normalizeHistoryRecord) : [],
     paymentRecords,
     createdAt: raw.createdAt ? String(raw.createdAt) : new Date().toISOString(),
@@ -314,13 +364,17 @@ export function normalizeAppData(raw: unknown): AppData {
     return createEmptyAppData();
   }
   const obj = raw as Partial<AppData>;
+  const rawPin = typeof obj.paymentPin === 'string' ? obj.paymentPin.trim() : '';
   return {
     students: Array.isArray(obj.students) ? obj.students.map(normalizeStudent) : [],
     songs: Array.isArray(obj.songs) ? obj.songs.map(normalizeSong) : [],
     customRhythms: Array.isArray(obj.customRhythms)
       ? obj.customRhythms.map(String).filter(Boolean)
       : [],
-    paymentDefaults: normalizePaymentDefaults(obj.paymentDefaults),
+    paymentDefaults: normalizePaymentDefaults(
+      obj.paymentDefaults as (Partial<PaymentDefaults> & Record<string, unknown>) | undefined,
+    ),
+    paymentPin: /^\d{4}$/.test(rawPin) ? rawPin : '',
     updatedAt: obj.updatedAt ? String(obj.updatedAt) : '',
   };
 }
@@ -424,7 +478,7 @@ export function exportDataToJson(data: AppData): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `acorde-backup-${getTodayLocalISO()}.json`;
+  link.download = `gestor-de-aulas-backup-${getTodayLocalISO()}.json`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -438,7 +492,9 @@ export function parseImportedJson(text: string): AppData {
   }
   const obj = parsed as Partial<AppData>;
   if (!Array.isArray(obj.students) && !Array.isArray(obj.songs)) {
-    throw new Error('O arquivo JSON não contém listas de alunos ou músicas do Acorde.');
+    throw new Error(
+      'O arquivo JSON não contém listas de alunos ou músicas do Gestor de Aulas.',
+    );
   }
   return normalizeAppData({
     ...obj,

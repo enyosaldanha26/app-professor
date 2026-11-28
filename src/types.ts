@@ -21,6 +21,8 @@ export type SongLevel = 'Fácil' | 'Intermediária' | 'Difícil';
 
 export type PaymentPlan = 'Pacote Semestral' | 'Pacote Mensal' | 'Aula Individual';
 
+export type PaymentCondition = 'À vista' | '6x' | 'Meses restantes';
+
 export type FamilyRelation =
   | 'Individual'
   | 'Irmãos'
@@ -28,19 +30,24 @@ export type FamilyRelation =
   | 'Pai e filho(a)';
 
 export interface PaymentDefaults {
-  'Pacote Semestral': number;
-  'Pacote Mensal': number;
-  'Aula Individual': number;
+  lesson30Min: number;
+  lesson40Min: number;
+  packageLessonCount: number;
 }
 
 export interface StudentBilling {
   plan?: PaymentPlan;
+  packageLessons?: number;
+  paymentCondition?: PaymentCondition;
+  installments?: number;
+  packageTotalAmount?: number;
   baseAmount?: number;
   discountPercent?: number;
   finalAmount?: number;
   dueDay?: number; // 1..31
   guardianName?: string;
   familyRelation?: FamilyRelation;
+  familyGroupId?: string;
 }
 
 export interface StudentPaymentRecord {
@@ -86,7 +93,9 @@ export interface LessonRecord {
 export interface Student {
   id: string;
   name: string;
+  birthDate?: string; // YYYY-MM-DD (horário local)
   age: number | '';
+  startedMonth?: string; // YYYY-MM (mês e ano que iniciou com o professor)
   lessonType: InstrumentType;
   lessonTypes: InstrumentType[];
   dayOfWeek: DayOfWeek;
@@ -100,6 +109,8 @@ export interface Student {
   nextLessonToLearn: string[];
   nextLessonNotes: string;
   nextLessonNothingNew: boolean;
+  futureSongIds: string[];
+  futureSongsCustom: string[];
   history: LessonRecord[];
   billing?: StudentBilling;
   paymentRecords?: Record<string, StudentPaymentRecord>;
@@ -112,6 +123,7 @@ export interface AppData {
   songs: Song[];
   customRhythms: string[];
   paymentDefaults: PaymentDefaults;
+  paymentPin?: string;
   updatedAt: string;
 }
 

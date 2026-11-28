@@ -3,6 +3,7 @@ import { Calculator, Check, X } from 'lucide-react';
 import type { PaymentDefaults, Student } from '../types';
 import {
   calculateDiscountedAmount,
+  computePlanPricing,
   formatCurrencyBRL,
 } from '../utils/date';
 
@@ -31,27 +32,41 @@ export function DiscountCalculatorModal({
   onApplyToStudent,
 }: DiscountCalculatorModalProps) {
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
-  const [baseText, setBaseText] = useState<string>('220');
+  const [baseText, setBaseText] = useState<string>('233.33');
   const [percentText, setPercentText] = useState<string>('10');
-  const [finalText, setFinalText] = useState<string>('198');
+  const [finalText, setFinalText] = useState<string>('210');
 
   const loadFromStudent = (studentId: string) => {
     setSelectedStudentId(studentId);
     const target = students.find((s) => s.id === studentId);
     if (!target) {
-      const base = paymentDefaults['Pacote Mensal'];
+      const pricing = computePlanPricing(
+        40,
+        'Pacote Semestral',
+        paymentDefaults,
+        paymentDefaults.packageLessonCount || 20,
+        '6x',
+      );
       const pct = 10;
-      setBaseText(String(base));
+      setBaseText(String(pricing.baseAmount));
       setPercentText(String(pct));
-      setFinalText(String(calculateDiscountedAmount(base, pct)));
+      setFinalText(String(calculateDiscountedAmount(pricing.baseAmount, pct)));
       return;
     }
 
-    const plan = target.billing?.plan || 'Pacote Mensal';
+    const plan = target.billing?.plan || 'Pacote Semestral';
+    const pricing = computePlanPricing(
+      target.durationMinutes,
+      plan,
+      paymentDefaults,
+      target.billing?.packageLessons,
+      target.billing?.paymentCondition,
+      target.billing?.installments,
+    );
     const base =
       typeof target.billing?.baseAmount === 'number'
         ? target.billing.baseAmount
-        : paymentDefaults[plan];
+        : pricing.baseAmount;
     const pct = target.billing?.discountPercent ?? 0;
     const fin =
       typeof target.billing?.finalAmount === 'number'
@@ -70,6 +85,15 @@ export function DiscountCalculatorModal({
   }, [isOpen, initialStudentId]);
 
   if (!isOpen) return null;
+
+  const selectedStudent = students.find((s) => s.id === selectedStudentId);
+  const effectiveInstallments =
+    selectedStudent?.billing?.plan === 'Pacote Semestral'
+      ? selectedStudent.billing.installments ||
+        (selectedStudent.billing.paymentCondition === 'À vista' ? 1 : 6)
+      : !selectedStudent
+        ? 6
+        : 1;
 
   const baseNum = Math.max(0, Number(baseText.replace(',', '.')) || 0);
   const pctNum = Math.max(0, Math.min(100, Number(percentText.replace(',', '.')) || 0));
@@ -98,6 +122,17 @@ export function DiscountCalculatorModal({
       );
       setPercentText(String(computedPct));
     }
+  };
+
+  const applyPresetBase = (duration: 30 | 40, condition: '6x' | 'À vista') => {
+    const p = computePlanPricing(
+      duration,
+      'Pacote Semestral',
+      paymentDefaults,
+      paymentDefaults.packageLessonCount || 20,
+      condition,
+    );
+    handleBaseChange(String(p.baseAmount));
   };
 
   return (
@@ -141,17 +176,52 @@ export function DiscountCalculatorModal({
                 <option value="">Simulação livre</option>
                 {students.map((student) => (
                   <option key={student.id} value={student.id}>
-                    {student.name}
-                    {student.billing?.plan ? ` (${student.billing.plan})` : ''}
+                    {student.name} ({student.durationMinutes} min
+                    {student.billing?.plan ? ` • ${student.billing.plan}` : ''})
                   </option>
                 ))}
               </select>
             </div>
           )}
 
+          {!selectedStudent && (
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => applyPresetBase(30, '6x')}
+                className="px-2.5 py-1 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-[11px] font-semibold text-stone-700 cursor-pointer"
+              >
+                30 min (6x)
+              </button>
+              <button
+                type="button"
+                onClick={() => applyPresetBase(40, '6x')}
+                className="px-2.5 py-1 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-[11px] font-semibold text-stone-700 cursor-pointer"
+              >
+                40 min (6x)
+              </button>
+              <button
+                type="button"
+                onClick={() => applyPresetBase(30, 'À vista')}
+                className="px-2.5 py-1 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-[11px] font-semibold text-stone-700 cursor-pointer"
+              >
+                30 min (À vista)
+              </button>
+              <button
+                type="button"
+                onClick={() => applyPresetBase(40, 'À vista')}
+                className="px-2.5 py-1 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-[11px] font-semibold text-stone-700 cursor-pointer"
+              >
+                40 min (À vista)
+              </button>
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-semibold text-stone-700 mb-1.5">
-              Valor padrão da aula/pacote (R$)
+              {effectiveInstallments > 1
+                ? `Valor base da parcela (${effectiveInstallments}x) (R$)`
+                : 'Valor base da cobrança (R$)'}
             </label>
             <input
               type="number"
@@ -223,17 +293,29 @@ export function DiscountCalculatorModal({
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-sm font-bold text-stone-900">Valor final mensal</span>
+              <span className="text-sm font-bold text-stone-900">
+                {effectiveInstallments > 1 ? 'Valor final por parcela' : 'Valor final'}
+              </span>
               <span className="text-xl font-extrabold text-amber-800">
                 {formatCurrencyBRL(finalNum)}
               </span>
             </div>
-            <div className="flex items-center justify-between text-[11px] text-stone-500 pt-1.5 border-t border-amber-200/70">
-              <span>Economia do aluno no semestre (6x)</span>
-              <span className="font-semibold text-stone-700">
-                {formatCurrencyBRL(discountGiven * 6)}
-              </span>
-            </div>
+            {effectiveInstallments > 1 && (
+              <>
+                <div className="flex items-center justify-between text-xs text-stone-700 pt-1.5 border-t border-amber-200/70">
+                  <span>Total do pacote ({effectiveInstallments}x)</span>
+                  <span className="font-bold text-stone-900">
+                    {formatCurrencyBRL(finalNum * effectiveInstallments)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-stone-500">
+                  <span>Economia total ({effectiveInstallments}x)</span>
+                  <span className="font-semibold text-stone-700">
+                    {formatCurrencyBRL(discountGiven * effectiveInstallments)}
+                  </span>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-1">

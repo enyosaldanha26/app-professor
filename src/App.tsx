@@ -8,6 +8,7 @@ import type {
   PaymentDefaults,
   Song,
   Student,
+  StudentBilling,
   StudentSongProgress,
   SyncStatus,
 } from './types';
@@ -38,6 +39,7 @@ import { SongFormModal, type SongFormValues } from './components/SongFormModal';
 import { SongPickerModal } from './components/SongPickerModal';
 import { CalendarTab } from './components/CalendarTab';
 import { PaymentsTab } from './components/PaymentsTab';
+import { PaymentPinGate } from './components/PaymentPinGate';
 
 const LOCAL_MODE_KEY = 'acorde_local_mode_v1';
 
@@ -45,8 +47,73 @@ interface SongPrefillContext {
   title: string;
   artist: string;
   attachToStudentId?: string;
-  attachTarget?: 'working' | 'next';
+  attachTarget?: 'working' | 'next' | 'future';
   removeTodoIndex?: number;
+  removeFutureIndex?: number;
+}
+
+function linkStudentsInFamily(
+  students: Student[],
+  studentId: string,
+  linkedStudentId?: string,
+  now = new Date().toISOString(),
+): Student[] {
+  const target = students.find((s) => s.id === studentId);
+  if (!target) return students;
+
+  const oldGroupId = target.billing?.familyGroupId;
+  const sibling = linkedStudentId
+    ? students.find((s) => s.id === linkedStudentId && s.id !== studentId)
+    : undefined;
+
+  if (sibling) {
+    const siblingGroupId = sibling.billing?.familyGroupId;
+    const groupId = oldGroupId || siblingGroupId || createId('fam');
+    const mergeSourceGroupId =
+      siblingGroupId && siblingGroupId !== groupId ? siblingGroupId : undefined;
+
+    return students.map((s) => {
+      const shouldInclude =
+        s.id === studentId ||
+        s.id === sibling.id ||
+        (mergeSourceGroupId && s.billing?.familyGroupId === mergeSourceGroupId);
+      if (!shouldInclude) return s;
+
+      const nextBilling: StudentBilling = {
+        ...(s.billing || {
+          plan: 'Pacote Semestral',
+          baseAmount: 0,
+          discountPercent: 0,
+          finalAmount: 0,
+          dueDay: 10,
+          familyRelation: 'Individual',
+        }),
+        familyGroupId: groupId,
+      };
+      return { ...s, billing: nextBilling, updatedAt: now };
+    });
+  }
+
+  let nextStudents = students.map((s) => {
+    if (s.id !== studentId || !s.billing?.familyGroupId) return s;
+    const nextBilling = { ...s.billing };
+    delete nextBilling.familyGroupId;
+    return { ...s, billing: nextBilling, updatedAt: now };
+  });
+
+  if (oldGroupId) {
+    const remaining = nextStudents.filter((s) => s.billing?.familyGroupId === oldGroupId);
+    if (remaining.length === 1) {
+      nextStudents = nextStudents.map((s) => {
+        if (s.id !== remaining[0].id || !s.billing) return s;
+        const nextBilling = { ...s.billing };
+        delete nextBilling.familyGroupId;
+        return { ...s, billing: nextBilling, updatedAt: now };
+      });
+    }
+  }
+
+  return nextStudents;
 }
 
 export function App() {
@@ -78,8 +145,9 @@ export function App() {
 
   const [songPickerState, setSongPickerState] = useState<{
     isOpen: boolean;
-    target: 'working' | 'next';
+    target: 'working' | 'next' | 'future';
   }>({ isOpen: false, target: 'working' });
+  const [isPaymentUnlocked, setIsPaymentUnlocked] = useState(false);
 
   const [isFirebaseModalOpen, setIsFirebaseModalOpen] = useState(false);
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
@@ -235,29 +303,32 @@ export function App() {
     setIsLocalMode(false);
     setSelectedStudentId(null);
     setActiveTab('alunos');
+    setIsPaymentUnlocked(false);
   };
 
   const handleSaveStudent = (values: StudentFormValues, existingId?: string) => {
     const now = new Date().toISOString();
-    const primaryLessonType = values.lessonTypes[0] || 'Violão';
+    const { linkedStudentId, ...studentFields } = values;
+    const primaryLessonType = studentFields.lessonTypes[0] || 'Violão';
 
     if (existingId) {
       const updatedStudents = appData.students.map((s) =>
         s.id === existingId
           ? {
               ...s,
-              ...values,
+              ...studentFields,
               lessonType: primaryLessonType,
               updatedAt: now,
             }
           : s,
       );
-      persistData({ ...appData, students: updatedStudents }, true);
+      const linkedList = linkStudentsInFamily(updatedStudents, existingId, linkedStudentId, now);
+      persistData({ ...appData, students: linkedList }, true);
       notify('Dados do aluno atualizados!');
     } else {
       const newStudent: Student = {
         id: createId('student'),
-        ...values,
+        ...studentFields,
         lessonType: primaryLessonType,
         workingSongIds: [],
         songProgress: [],
@@ -267,12 +338,20 @@ export function App() {
         nextLessonToLearn: [],
         nextLessonNotes: '',
         nextLessonNothingNew: false,
+        futureSongIds: [],
+        futureSongsCustom: [],
         history: [],
         paymentRecords: {},
         createdAt: now,
         updatedAt: now,
       };
-      persistData({ ...appData, students: [newStudent, ...appData.students] }, true);
+      const linkedList = linkStudentsInFamily(
+        [newStudent, ...appData.students],
+        newStudent.id,
+        linkedStudentId,
+        now,
+      );
+      persistData({ ...appData, students: linkedList }, true);
       setSelectedStudentId(newStudent.id);
       notify(`${newStudent.name} adicionado(a)!`);
     }
@@ -295,9 +374,41 @@ export function App() {
     persistData({ ...appData, students: updatedStudents }, true);
   };
 
+  const handleSaveStudentBilling = (
+    studentId: string,
+    billing: StudentBilling,
+    linkedStudentId?: string,
+  ) => {
+    const target = appData.students.find((s) => s.id === studentId);
+    if (!target) return;
+    const now = new Date().toISOString();
+    const updatedStudents = appData.students.map((s) =>
+      s.id === studentId ? { ...s, billing, updatedAt: now } : s,
+    );
+    const linkedList = linkStudentsInFamily(updatedStudents, studentId, linkedStudentId, now);
+    persistData({ ...appData, students: linkedList }, true);
+    notify(`Cobrança de ${target.name} atualizada!`);
+  };
+
   const handleUpdatePaymentDefaults = (defaults: PaymentDefaults) => {
     persistData({ ...appData, paymentDefaults: defaults }, true);
     notify('Valores padrão de pagamento salvos!');
+  };
+
+  const handleUpdatePaymentPin = (nextPin: string) => {
+    persistData({ ...appData, paymentPin: nextPin }, true);
+    if (!nextPin) {
+      setIsPaymentUnlocked(true);
+      notify('Proteção por senha do Pagamento removida.');
+    } else {
+      notify('Senha de 4 dígitos do Pagamento salva!');
+    }
+  };
+
+  const handleResetPaymentPin = () => {
+    persistData({ ...appData, paymentPin: '' }, true);
+    setIsPaymentUnlocked(false);
+    notify('Senha do Pagamento redefinida. Crie uma nova ao abrir Pagamento.');
   };
 
   const handleDeleteStudent = (studentId: string) => {
@@ -344,6 +455,15 @@ export function App() {
                   .map((p) => p.songId),
               ),
             );
+            if (typeof songPrefill.removeFutureIndex === 'number') {
+              nextStudent.futureSongsCustom = (student.futureSongsCustom || []).filter(
+                (_, idx) => idx !== songPrefill.removeFutureIndex,
+              );
+            }
+          } else if (songPrefill.attachTarget === 'future') {
+            nextStudent.futureSongIds = Array.from(
+              new Set([...(student.futureSongIds || []), newSong.id]),
+            );
           } else {
             nextStudent.nextLessonNothingNew = false;
             nextStudent.nextLessonSongIds = Array.from(
@@ -388,6 +508,7 @@ export function App() {
         workingSongIds: student.workingSongIds.filter((id) => id !== songId),
         nextLessonSongIds: student.nextLessonSongIds.filter((id) => id !== songId),
         nextLessonSongRoles: nextRoles,
+        futureSongIds: (student.futureSongIds || []).filter((id) => id !== songId),
       };
     });
     persistData({ ...appData, songs: updatedSongs, students: updatedStudents }, true);
@@ -409,6 +530,7 @@ export function App() {
       ],
       customRhythms: appData.customRhythms,
       paymentDefaults: appData.paymentDefaults,
+      paymentPin: appData.paymentPin,
       updatedAt: new Date().toISOString(),
     };
     persistData(merged, true);
@@ -427,6 +549,22 @@ export function App() {
       attachToStudentId: selectedStudent.id,
       attachTarget: 'next',
       removeTodoIndex: index,
+    });
+    setIsSongFormOpen(true);
+  };
+
+  const handleQuickStartCustomFutureSong = (itemText: string, index: number) => {
+    if (!selectedStudent) return;
+    const parts = itemText.split(' - ');
+    const title = parts[0]?.trim() || itemText.trim();
+    const artist = parts.slice(1).join(' - ').trim();
+    setEditingSong(null);
+    setSongPrefill({
+      title,
+      artist,
+      attachToStudentId: selectedStudent.id,
+      attachTarget: 'working',
+      removeFutureIndex: index,
     });
     setIsSongFormOpen(true);
   };
@@ -480,6 +618,12 @@ export function App() {
         workingSongIds: uniqueSelectedIds,
         updatedAt: now,
       };
+    } else if (songPickerState.target === 'future') {
+      updated = {
+        ...selectedStudent,
+        futureSongIds: uniqueSelectedIds,
+        updatedAt: now,
+      };
     } else {
       const filteredRoles: Record<string, GuitarRole> = {};
       for (const id of uniqueSelectedIds) {
@@ -517,6 +661,9 @@ export function App() {
         ),
       );
     }
+    if (songPickerState.target === 'future') {
+      return selectedStudent.futureSongIds || [];
+    }
     return selectedStudent.nextLessonSongIds;
   }, [selectedStudent, songPickerState.target]);
 
@@ -529,7 +676,7 @@ export function App() {
           roles[entry.songId] = entry.guitarRole;
         }
       }
-    } else {
+    } else if (songPickerState.target === 'next') {
       for (const [id, role] of Object.entries(selectedStudent.nextLessonSongRoles || {})) {
         roles[id] = role;
       }
@@ -544,7 +691,7 @@ export function App() {
       <div className="min-h-dvh bg-[#FAF8F5] flex items-center justify-center p-6">
         <div className="text-center space-y-2">
           <div className="w-10 h-10 rounded-full border-4 border-amber-200 border-t-amber-600 animate-spin mx-auto" />
-          <p className="text-sm font-semibold text-stone-600">Carregando Acorde...</p>
+          <p className="text-sm font-semibold text-stone-600">Carregando Gestor de Aulas...</p>
         </div>
       </div>
     );
@@ -569,6 +716,9 @@ export function App() {
             if (tab !== 'alunos') {
               setSelectedStudentId(null);
             }
+            if (tab !== 'pagamento') {
+              setIsPaymentUnlocked(false);
+            }
           }}
           studentCount={appData.students.length}
           songCount={appData.songs.length}
@@ -591,6 +741,7 @@ export function App() {
                 setSongPickerState({ isOpen: true, target })
               }
               onQuickCreateSongFromTodo={handleQuickCreateSongFromTodo}
+              onQuickStartCustomFutureSong={handleQuickStartCustomFutureSong}
               onNotify={notify}
             />
           ) : activeTab === 'alunos' ? (
@@ -629,16 +780,27 @@ export function App() {
                 setActiveTab('alunos');
               }}
             />
+          ) : !isPaymentUnlocked ? (
+            <PaymentPinGate
+              savedPin={appData.paymentPin}
+              onSetPin={handleUpdatePaymentPin}
+              onUnlock={() => setIsPaymentUnlocked(true)}
+            />
           ) : (
             <PaymentsTab
               students={appData.students}
               paymentDefaults={appData.paymentDefaults}
+              paymentPin={appData.paymentPin}
               onUpdateStudent={handleUpdateStudent}
               onUpdateStudentsBatch={handleUpdateStudentsBatch}
+              onSaveStudentBilling={handleSaveStudentBilling}
               onUpdatePaymentDefaults={handleUpdatePaymentDefaults}
+              onUpdatePaymentPin={handleUpdatePaymentPin}
+              onLockPayments={() => setIsPaymentUnlocked(false)}
               onSelectStudent={(id) => {
                 setSelectedStudentId(id);
                 setActiveTab('alunos');
+                setIsPaymentUnlocked(false);
               }}
               onNotify={notify}
             />
@@ -650,6 +812,7 @@ export function App() {
       <StudentFormModal
         isOpen={isStudentFormOpen}
         initialStudent={editingStudent}
+        otherStudents={appData.students.filter((s) => s.id !== editingStudent?.id)}
         paymentDefaults={appData.paymentDefaults}
         existingGuardians={existingGuardians}
         onClose={() => {
@@ -678,11 +841,16 @@ export function App() {
           title={
             songPickerState.target === 'working'
               ? 'Músicas do conteúdo da aula'
-              : 'Músicas para a próxima aula'
+              : songPickerState.target === 'future'
+                ? 'Músicas para o repertório futuro'
+                : 'Músicas para a próxima aula'
           }
           songs={appData.songs}
           selectedIds={songPickerSelectedIds}
-          allowGuitarRole={selectedStudent.lessonTypes.includes('Guitarra')}
+          allowGuitarRole={
+            songPickerState.target !== 'future' &&
+            selectedStudent.lessonTypes.includes('Guitarra')
+          }
           initialRoles={songPickerInitialRoles}
           onClose={() => setSongPickerState((prev) => ({ ...prev, isOpen: false }))}
           onConfirm={handleConfirmSongPicker}
@@ -722,12 +890,14 @@ export function App() {
         isFirebaseReady={firebaseReady}
         syncStatus={syncStatus}
         appData={appData}
+        hasPaymentPin={Boolean(appData.paymentPin)}
         onClose={() => setIsAccountModalOpen(false)}
         onGoogleLogin={handleGoogleLogin}
         onOpenFirebaseConfig={() => setIsFirebaseModalOpen(true)}
         onImportData={(imported) => {
           persistData(imported || createEmptyAppData(), true);
         }}
+        onResetPaymentPin={handleResetPaymentPin}
         onLogout={handleLogout}
         onNotify={notify}
       />

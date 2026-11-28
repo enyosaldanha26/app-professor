@@ -26,7 +26,9 @@ export function LoginScreen({
             <Music2 className="w-8 h-8" strokeWidth={2.2} />
           </div>
           <div>
-            <h1 className="text-3xl font-extrabold tracking-tight text-stone-900">Acorde</h1>
+            <h1 className="text-3xl font-extrabold tracking-tight text-stone-900">
+              Gestor de Aulas
+            </h1>
             <p className="mt-1.5 text-sm text-stone-600 leading-relaxed">
               Tudo dos seus alunos de <strong className="font-semibold text-stone-800">violão</strong>,{' '}
               <strong className="font-semibold text-stone-800">guitarra</strong> e{' '}

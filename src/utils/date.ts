@@ -3,12 +3,14 @@ import type {
   FamilyRelation,
   GuitarRole,
   InstrumentType,
+  PaymentCondition,
   PaymentDefaults,
   PaymentPlan,
   Song,
   SongInstrument,
   SongLevel,
   SongPerformance,
+  Student,
 } from '../types';
 
 export const DAYS_OF_WEEK: DayOfWeek[] = [
@@ -66,6 +68,12 @@ export const PAYMENT_PLANS: PaymentPlan[] = [
   'Aula Individual',
 ];
 
+export const PAYMENT_CONDITIONS: PaymentCondition[] = [
+  'À vista',
+  '6x',
+  'Meses restantes',
+];
+
 export const FAMILY_RELATIONS: FamilyRelation[] = [
   'Individual',
   'Irmãos',
@@ -74,10 +82,25 @@ export const FAMILY_RELATIONS: FamilyRelation[] = [
 ];
 
 export const DEFAULT_PAYMENT_VALUES: PaymentDefaults = {
-  'Pacote Semestral': 180,
-  'Pacote Mensal': 220,
-  'Aula Individual': 70,
+  lesson30Min: 55,
+  lesson40Min: 70,
+  packageLessonCount: 20,
 };
+
+export const MONTH_NAMES_PT: string[] = [
+  'Janeiro',
+  'Fevereiro',
+  'Março',
+  'Abril',
+  'Maio',
+  'Junho',
+  'Julho',
+  'Agosto',
+  'Setembro',
+  'Outubro',
+  'Novembro',
+  'Dezembro',
+];
 
 export function getTodayLocalISO(): string {
   const now = new Date();
@@ -91,6 +114,54 @@ function parseLocalISODate(isoDate: string): Date | null {
   const parts = isoDate.split('-').map(Number);
   if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return null;
   return new Date(parts[0], parts[1] - 1, parts[2]);
+}
+
+export function calculateAgeFromBirthDate(birthDateISO?: string): number | '' {
+  if (!birthDateISO) return '';
+  const birth = parseLocalISODate(birthDateISO);
+  if (!birth) return '';
+  const today = new Date();
+  let age = today.getFullYear() - birth.getFullYear();
+  const monthDiff = today.getMonth() - birth.getMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) {
+    age -= 1;
+  }
+  if (age < 0 || age > 120) return '';
+  return age;
+}
+
+export function getStudentAge(
+  student: Pick<Student, 'birthDate' | 'age'>,
+): number | '' {
+  const computed = calculateAgeFromBirthDate(student.birthDate);
+  if (computed !== '') return computed;
+  return student.age;
+}
+
+export function formatTimeWithTeacher(startedMonth?: string): string {
+  if (!startedMonth || !/^\d{4}-\d{2}$/.test(startedMonth)) return '';
+  const [startY, startM] = startedMonth.split('-').map(Number);
+  if (!startY || !startM || startM < 1 || startM > 12) return '';
+
+  const now = new Date();
+  const totalMonths =
+    (now.getFullYear() - startY) * 12 + (now.getMonth() + 1 - startM);
+
+  if (totalMonths < 0) return 'Inicia em breve';
+  if (totalMonths === 0) return 'Iniciou este mês';
+
+  const years = Math.floor(totalMonths / 12);
+  const months = totalMonths % 12;
+
+  if (years === 0) {
+    return months === 1 ? '1 mês' : `${months} meses`;
+  }
+  if (months === 0) {
+    return years === 1 ? '1 ano' : `${years} anos`;
+  }
+  const yearsText = years === 1 ? '1 ano' : `${years} anos`;
+  const monthsText = months === 1 ? '1 mês' : `${months} meses`;
+  return `${yearsText} e ${monthsText}`;
 }
 
 export function getWeeksBetween(startISO: string, endISO?: string): number {
@@ -185,22 +256,71 @@ export function shiftMonthKey(monthKey: string, delta: number): string {
 
 export function formatMonthLabelBR(monthKey: string): string {
   const [y, m] = monthKey.split('-').map(Number);
-  const months = [
-    'Janeiro',
-    'Fevereiro',
-    'Março',
-    'Abril',
-    'Maio',
-    'Junho',
-    'Julho',
-    'Agosto',
-    'Setembro',
-    'Outubro',
-    'Novembro',
-    'Dezembro',
-  ];
   if (!y || !m || m < 1 || m > 12) return monthKey;
-  return `${months[m - 1]} de ${y}`;
+  return `${MONTH_NAMES_PT[m - 1]} de ${y}`;
+}
+
+export function computePlanPricing(
+  durationMinutes: number,
+  plan: PaymentPlan,
+  defaults: PaymentDefaults,
+  packageLessons?: number,
+  condition?: PaymentCondition,
+  remainingMonths?: number,
+): {
+  unitPrice: number;
+  lessons: number;
+  packageTotalAmount: number;
+  installments: number;
+  baseAmount: number;
+} {
+  const unitPrice =
+    durationMinutes === 30 ? defaults.lesson30Min : defaults.lesson40Min;
+
+  if (plan === 'Pacote Semestral') {
+    const lessons =
+      typeof packageLessons === 'number' &&
+      Number.isFinite(packageLessons) &&
+      packageLessons > 0
+        ? Math.round(packageLessons)
+        : defaults.packageLessonCount || 20;
+    const packageTotalAmount = Math.round(unitPrice * lessons * 100) / 100;
+    const installments =
+      condition === 'À vista'
+        ? 1
+        : condition === 'Meses restantes'
+          ? Math.max(1, Math.min(12, Math.round(remainingMonths || 4)))
+          : 6;
+    const baseAmount =
+      Math.round((packageTotalAmount / installments) * 100) / 100;
+    return {
+      unitPrice,
+      lessons,
+      packageTotalAmount,
+      installments,
+      baseAmount,
+    };
+  }
+
+  if (plan === 'Pacote Mensal') {
+    const lessons = 4;
+    const packageTotalAmount = Math.round(unitPrice * lessons * 100) / 100;
+    return {
+      unitPrice,
+      lessons,
+      packageTotalAmount,
+      installments: 1,
+      baseAmount: packageTotalAmount,
+    };
+  }
+
+  return {
+    unitPrice,
+    lessons: 1,
+    packageTotalAmount: unitPrice,
+    installments: 1,
+    baseAmount: unitPrice,
+  };
 }
 
 export function isPaymentOverdue(

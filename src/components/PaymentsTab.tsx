@@ -9,12 +9,15 @@ import {
   ChevronRight,
   Copy,
   Edit3,
+  KeyRound,
+  Lock,
   Settings2,
   Users,
   Wallet,
 } from 'lucide-react';
 import type {
   FamilyRelation,
+  PaymentCondition,
   PaymentDefaults,
   PaymentPlan,
   Student,
@@ -24,6 +27,7 @@ import type {
 import {
   PAYMENT_PLANS,
   calculateDiscountedAmount,
+  computePlanPricing,
   formatCurrencyBRL,
   formatDateBR,
   formatMonthLabelBR,
@@ -34,14 +38,23 @@ import {
 } from '../utils/date';
 import { DiscountCalculatorModal } from './DiscountCalculatorModal';
 import { PaymentDefaultsModal } from './PaymentDefaultsModal';
+import { PaymentPinModal } from './PaymentPinGate';
 import { StudentBillingModal } from './StudentBillingModal';
 
 interface PaymentsTabProps {
   students: Student[];
   paymentDefaults: PaymentDefaults;
+  paymentPin?: string;
   onUpdateStudent: (updated: Student, immediate?: boolean) => void;
   onUpdateStudentsBatch: (updatedStudents: Student[]) => void;
+  onSaveStudentBilling: (
+    studentId: string,
+    billing: StudentBilling,
+    linkedStudentId?: string,
+  ) => void;
   onUpdatePaymentDefaults: (defaults: PaymentDefaults) => void;
+  onUpdatePaymentPin: (pin: string) => void;
+  onLockPayments: () => void;
   onSelectStudent: (studentId: string) => void;
   onNotify: (message: string) => void;
 }
@@ -52,11 +65,15 @@ type PlanFilter = 'all' | PaymentPlan;
 interface ResolvedStudentBilling {
   student: Student;
   plan: PaymentPlan;
+  packageLessons?: number;
+  paymentCondition?: PaymentCondition;
+  installments: number;
   baseAmount: number;
   discountPercent: number;
   finalAmount: number;
   dueDay: number;
   guardianName: string;
+  familyGroupId: string;
   familyRelation: FamilyRelation;
   isPaid: boolean;
   paidAt?: string;
@@ -66,7 +83,8 @@ interface ResolvedStudentBilling {
 
 interface BillingGroup {
   key: string;
-  guardianName: string;
+  hasExplicitGuardian: boolean;
+  guardianLabel: string;
   members: ResolvedStudentBilling[];
 }
 
@@ -81,12 +99,26 @@ function getPlanBadgeClass(plan: PaymentPlan): string {
   }
 }
 
+function formatPackageBadge(item: ResolvedStudentBilling): string | null {
+  if (item.plan !== 'Pacote Semestral') return null;
+  const lessonsPart = item.packageLessons ? `${item.packageLessons} aulas` : 'Pacote';
+  if (item.paymentCondition === 'Meses restantes') {
+    return `${lessonsPart} • ${item.installments}x (restantes)`;
+  }
+  const cond = item.paymentCondition || (item.installments === 1 ? 'À vista' : '6x');
+  return `${lessonsPart} • ${cond}`;
+}
+
 export function PaymentsTab({
   students,
   paymentDefaults,
+  paymentPin,
   onUpdateStudent,
   onUpdateStudentsBatch,
+  onSaveStudentBilling,
   onUpdatePaymentDefaults,
+  onUpdatePaymentPin,
+  onLockPayments,
   onSelectStudent,
   onNotify,
 }: PaymentsTabProps) {
@@ -95,6 +127,7 @@ export function PaymentsTab({
   const [planFilter, setPlanFilter] = useState<PlanFilter>('all');
 
   const [isDefaultsOpen, setIsDefaultsOpen] = useState(false);
+  const [isPinModalOpen, setIsPinModalOpen] = useState(false);
   const [calculatorStudentId, setCalculatorStudentId] = useState<string | null | undefined>(
     undefined,
   );
@@ -116,18 +149,31 @@ export function PaymentsTab({
   const resolvedList = useMemo<ResolvedStudentBilling[]>(() => {
     return students
       .map((student) => {
-        const plan = student.billing?.plan || 'Pacote Mensal';
+        const plan = student.billing?.plan || 'Pacote Semestral';
+        const pricing = computePlanPricing(
+          student.durationMinutes,
+          plan,
+          paymentDefaults,
+          student.billing?.packageLessons,
+          student.billing?.paymentCondition,
+          student.billing?.installments,
+        );
         const baseAmount =
           typeof student.billing?.baseAmount === 'number'
             ? student.billing.baseAmount
-            : paymentDefaults[plan];
+            : pricing.baseAmount;
         const discountPercent = student.billing?.discountPercent ?? 0;
         const finalAmount =
           typeof student.billing?.finalAmount === 'number'
             ? student.billing.finalAmount
             : calculateDiscountedAmount(baseAmount, discountPercent);
+        const installments =
+          plan === 'Pacote Semestral'
+            ? student.billing?.installments || pricing.installments
+            : 1;
         const dueDay = student.billing?.dueDay || 10;
         const guardianName = (student.billing?.guardianName || '').trim();
+        const familyGroupId = (student.billing?.familyGroupId || '').trim();
         const familyRelation = student.billing?.familyRelation || 'Individual';
 
         const record = student.paymentRecords?.[monthKey];
@@ -141,11 +187,21 @@ export function PaymentsTab({
         return {
           student,
           plan,
+          packageLessons:
+            plan === 'Pacote Semestral'
+              ? student.billing?.packageLessons || pricing.lessons
+              : undefined,
+          paymentCondition:
+            plan === 'Pacote Semestral'
+              ? student.billing?.paymentCondition || '6x'
+              : undefined,
+          installments,
           baseAmount,
           discountPercent,
           finalAmount,
           dueDay,
           guardianName,
+          familyGroupId,
           familyRelation,
           isPaid,
           paidAt: record?.paidAt,
@@ -195,39 +251,67 @@ export function PaymentsTab({
   }, [resolvedList, planFilter, statusFilter]);
 
   const groupedEntries = useMemo<BillingGroup[]>(() => {
-    const guardianBuckets = new Map<string, ResolvedStudentBilling[]>();
-    for (const item of filteredList) {
-      const key = item.guardianName.toLowerCase();
-      if (!key) continue;
-      const bucket = guardianBuckets.get(key) || [];
-      bucket.push(item);
-      guardianBuckets.set(key, bucket);
-    }
+    const n = filteredList.length;
+    if (n === 0) return [];
 
-    const visitedGroupKeys = new Set<string>();
-    const result: BillingGroup[] = [];
-
-    for (const item of filteredList) {
-      const key = item.guardianName.toLowerCase();
-      const bucket = key ? guardianBuckets.get(key) : undefined;
-      if (key && bucket && bucket.length >= 2) {
-        if (visitedGroupKeys.has(key)) continue;
-        visitedGroupKeys.add(key);
-        result.push({
-          key: `fam_${key}`,
-          guardianName: bucket[0].guardianName,
-          members: bucket,
-        });
-      } else {
-        result.push({
-          key: `stu_${item.student.id}`,
-          guardianName: item.guardianName,
-          members: [item],
-        });
+    const parent = Array.from({ length: n }, (_, idx) => idx);
+    const find = (x: number): number => {
+      while (parent[x] !== x) {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
       }
-    }
+      return x;
+    };
+    const union = (a: number, b: number) => {
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent[rb] = ra;
+    };
 
-    return result;
+    const byFamilyId = new Map<string, number>();
+    const byGuardian = new Map<string, number>();
+
+    filteredList.forEach((item, idx) => {
+      if (item.familyGroupId) {
+        const first = byFamilyId.get(item.familyGroupId);
+        if (first !== undefined) union(first, idx);
+        else byFamilyId.set(item.familyGroupId, idx);
+      }
+      if (item.guardianName) {
+        const key = item.guardianName.toLowerCase();
+        const first = byGuardian.get(key);
+        if (first !== undefined) union(first, idx);
+        else byGuardian.set(key, idx);
+      }
+    });
+
+    const components = new Map<number, ResolvedStudentBilling[]>();
+    filteredList.forEach((item, idx) => {
+      const root = find(idx);
+      const bucket = components.get(root) || [];
+      bucket.push(item);
+      components.set(root, bucket);
+    });
+
+    return Array.from(components.values()).map((members) => {
+      const firstGuardian = members.find((m) => m.guardianName)?.guardianName || '';
+      if (members.length >= 2) {
+        return {
+          key: `fam_${members.map((m) => m.student.id).join('_')}`,
+          hasExplicitGuardian: Boolean(firstGuardian),
+          guardianLabel:
+            firstGuardian ||
+            `Família (${members.map((m) => m.student.name.split(' ')[0]).join(' & ')})`,
+          members,
+        };
+      }
+      return {
+        key: `stu_${members[0].student.id}`,
+        hasExplicitGuardian: Boolean(firstGuardian),
+        guardianLabel: firstGuardian,
+        members,
+      };
+    });
   }, [filteredList]);
 
   const editingStudent = useMemo(
@@ -281,24 +365,9 @@ export function PaymentsTab({
     onUpdateStudentsBatch(updated);
     onNotify(
       allPaid
-        ? `Família ${group.guardianName} marcada como pendente.`
-        : `Pagamento da família ${group.guardianName} registrado!`,
+        ? `${group.guardianLabel} marcado como pendente.`
+        : `Pagamento de ${group.guardianLabel} registrado!`,
     );
-  };
-
-  const handleSaveBilling = (studentId: string, billing: StudentBilling) => {
-    const target = students.find((s) => s.id === studentId);
-    if (!target) return;
-    onUpdateStudent(
-      {
-        ...target,
-        billing,
-        updatedAt: new Date().toISOString(),
-      },
-      true,
-    );
-    setEditingBillingStudentId(null);
-    onNotify(`Cobrança de ${target.name} atualizada!`);
   };
 
   const handleApplyCalculatorDiscount = (
@@ -309,7 +378,7 @@ export function PaymentsTab({
   ) => {
     const target = students.find((s) => s.id === studentId);
     if (!target) return;
-    const plan = target.billing?.plan || 'Pacote Mensal';
+    const plan = target.billing?.plan || 'Pacote Semestral';
     const nextBilling: StudentBilling = {
       ...(target.billing || {}),
       plan,
@@ -351,7 +420,8 @@ export function PaymentsTab({
     const names = group.members.map((m) => m.student.name).join(' e ');
     const total = group.members.reduce((acc, m) => acc + m.finalAmount, 0);
     const minDueDay = Math.min(...group.members.map((m) => m.dueDay));
-    return `Olá, ${group.guardianName}! Tudo bem? Passando para lembrar da mensalidade das aulas de música (${names}) referente a ${monthLabel}, no valor total de ${formatCurrencyBRL(total)}, com vencimento dia ${minDueDay}. Obrigado!`;
+    const greeting = group.hasExplicitGuardian ? group.guardianLabel : 'pessoal';
+    return `Olá, ${greeting}! Tudo bem? Passando para lembrar do pagamento das aulas de música (${names}) referente a ${monthLabel}, no valor total de ${formatCurrencyBRL(total)}, com vencimento dia ${minDueDay}. Obrigado!`;
   };
 
   const buildStudentReminder = (item: ResolvedStudentBilling) => {
@@ -374,95 +444,124 @@ export function PaymentsTab({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setIsDefaultsOpen(true)}
-            className="min-h-[40px] rounded-2xl bg-white border border-stone-200 hover:bg-stone-50 px-3 py-2 text-xs font-bold text-stone-700 inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+            className="min-h-[40px] rounded-2xl border border-stone-200 bg-white hover:bg-stone-50 px-3 py-2 text-xs font-semibold text-stone-700 inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
           >
             <Settings2 className="w-4 h-4 text-amber-600" />
             <span>Valores padrão</span>
           </button>
+
           <button
             type="button"
             onClick={() => setCalculatorStudentId(null)}
-            className="min-h-[40px] rounded-2xl bg-amber-600 hover:bg-amber-700 text-white px-3.5 py-2 text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+            className="min-h-[40px] rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
           >
             <Calculator className="w-4 h-4" />
             <span>Calculadora</span>
           </button>
-        </div>
-      </div>
 
-      {/* Navegador de Mês */}
-      <div className="bg-white rounded-3xl border border-stone-200/80 px-4 py-3 shadow-2xs flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => setMonthKey((prev) => shiftMonthKey(prev, -1))}
-          aria-label="Mês anterior"
-          className="w-9 h-9 rounded-xl hover:bg-stone-100 flex items-center justify-center text-stone-600 cursor-pointer"
-        >
-          <ChevronLeft className="w-5 h-5" />
-        </button>
+          <button
+            type="button"
+            onClick={() => setIsPinModalOpen(true)}
+            aria-label={paymentPin ? 'Alterar senha do Pagamento' : 'Criar senha do Pagamento'}
+            className="min-h-[40px] rounded-2xl border border-stone-200 bg-white hover:bg-stone-50 px-3 py-2 text-xs font-semibold text-stone-700 inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+          >
+            <KeyRound className="w-4 h-4 text-stone-600" />
+            <span>{paymentPin ? 'Alterar senha' : 'Criar senha'}</span>
+          </button>
 
-        <div className="flex items-center gap-2">
-          <Calendar className="w-4 h-4 text-amber-600" />
-          <span className="text-sm sm:text-base font-extrabold text-stone-900">
-            {formatMonthLabelBR(monthKey)}
-          </span>
-          {monthKey !== currentMonthKey && (
+          {paymentPin && (
             <button
               type="button"
-              onClick={() => setMonthKey(currentMonthKey)}
-              className="rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-[11px] font-bold cursor-pointer"
+              onClick={onLockPayments}
+              aria-label="Bloquear aba de Pagamento"
+              className="min-h-[40px] rounded-2xl border border-stone-200 bg-stone-900 hover:bg-stone-800 text-white px-3 py-2 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
             >
-              Mês atual
+              <Lock className="w-3.5 h-3.5 text-amber-400" />
+              <span>Bloquear</span>
             </button>
           )}
         </div>
-
-        <button
-          type="button"
-          onClick={() => setMonthKey((prev) => shiftMonthKey(prev, 1))}
-          aria-label="Próximo mês"
-          className="w-9 h-9 rounded-xl hover:bg-stone-100 flex items-center justify-center text-stone-600 cursor-pointer"
-        >
-          <ChevronRight className="w-5 h-5" />
-        </button>
       </div>
 
-      {/* Resumo Financeiro */}
-      <div className="bg-white rounded-3xl border border-stone-200/80 p-3.5 sm:p-4 shadow-2xs space-y-3">
-        <div className="grid grid-cols-3 gap-2">
-          <div className="rounded-2xl bg-emerald-50/80 border border-emerald-200/70 p-2.5 sm:p-3">
-            <p className="text-[11px] font-semibold text-emerald-800">Recebido</p>
-            <p className="text-xs sm:text-lg font-extrabold tracking-tight text-emerald-900 mt-0.5 whitespace-nowrap">
+      {/* Seletor de Mês + Resumo Financeiro */}
+      <div className="bg-white rounded-3xl border border-stone-200/80 p-4 space-y-4 shadow-2xs">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setMonthKey((prev) => shiftMonthKey(prev, -1))}
+            aria-label="Mês anterior"
+            className="w-10 h-10 rounded-2xl border border-stone-200 hover:bg-stone-50 flex items-center justify-center text-stone-700 cursor-pointer"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+
+          <div className="flex items-center gap-2 text-center">
+            <Calendar className="w-4 h-4 text-amber-600" />
+            <span className="text-base font-extrabold text-stone-900">
+              {formatMonthLabelBR(monthKey)}
+            </span>
+            {monthKey !== currentMonthKey && (
+              <button
+                type="button"
+                onClick={() => setMonthKey(currentMonthKey)}
+                className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 hover:bg-amber-200 cursor-pointer"
+              >
+                Mês atual
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setMonthKey((prev) => shiftMonthKey(prev, 1))}
+            aria-label="Próximo mês"
+            className="w-10 h-10 rounded-2xl border border-stone-200 hover:bg-stone-50 flex items-center justify-center text-stone-700 cursor-pointer"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 sm:gap-3">
+          <div className="rounded-2xl bg-stone-50 border border-stone-200/70 p-2.5 sm:p-3">
+            <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+              Previsto
+            </p>
+            <p className="text-xs sm:text-lg font-extrabold text-stone-900 mt-0.5 whitespace-nowrap">
+              {formatCurrencyBRL(summary.totalExpected)}
+            </p>
+          </div>
+
+          <div className="rounded-2xl bg-emerald-50 border border-emerald-200/80 p-2.5 sm:p-3">
+            <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
+              Recebido
+            </p>
+            <p className="text-xs sm:text-lg font-extrabold text-emerald-800 mt-0.5 whitespace-nowrap">
               {formatCurrencyBRL(summary.totalReceived)}
             </p>
           </div>
-          <div className="rounded-2xl bg-amber-50/80 border border-amber-200/70 p-2.5 sm:p-3">
-            <p className="text-[11px] font-semibold text-amber-800">Pendente</p>
-            <p className="text-xs sm:text-lg font-extrabold tracking-tight text-amber-900 mt-0.5 whitespace-nowrap">
-              {formatCurrencyBRL(summary.totalPending)}
+
+          <div className="rounded-2xl bg-amber-50 border border-amber-200/80 p-2.5 sm:p-3">
+            <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-amber-800">
+              A receber
             </p>
-            {summary.overdueCount > 0 && (
-              <p className="text-[10px] font-bold text-rose-600 mt-0.5">
-                {summary.overdueCount} atrasado{summary.overdueCount > 1 ? 's' : ''}
-              </p>
-            )}
-          </div>
-          <div className="rounded-2xl bg-stone-50 border border-stone-200/70 p-2.5 sm:p-3">
-            <p className="text-[11px] font-semibold text-stone-600">Previsto</p>
-            <p className="text-xs sm:text-lg font-extrabold tracking-tight text-stone-900 mt-0.5 whitespace-nowrap">
-              {formatCurrencyBRL(summary.totalExpected)}
+            <p className="text-xs sm:text-lg font-extrabold text-amber-900 mt-0.5 whitespace-nowrap">
+              {formatCurrencyBRL(summary.totalPending)}
             </p>
           </div>
         </div>
 
-        <div className="space-y-1">
-          <div className="flex items-center justify-between text-[11px] font-semibold text-stone-500">
-            <span>Progresso do mês</span>
-            <span>{summary.percent}% recebido</span>
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs text-stone-500">
+            <span>Progresso de recebimento ({summary.percent}%)</span>
+            {summary.overdueCount > 0 && (
+              <span className="font-bold text-rose-600">
+                {summary.overdueCount} vencido(s)
+              </span>
+            )}
           </div>
           <div className="h-2 rounded-full bg-stone-100 overflow-hidden">
             <div
@@ -530,7 +629,7 @@ export function PaymentsTab({
         </div>
       )}
 
-      {/* Lista Agrupada por Família ou Individual */}
+      {/* Lista Agrupada por Família / Irmãos ou Individual */}
       {students.length === 0 ? (
         <div className="bg-white rounded-3xl border border-stone-200/80 p-8 text-center space-y-2">
           <div className="mx-auto w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center">
@@ -540,7 +639,7 @@ export function PaymentsTab({
             Nenhum aluno cadastrado ainda
           </h2>
           <p className="text-sm text-stone-500">
-            Cadastre seus alunos na aba <strong>Alunos</strong> com plano e responsável para
+            Cadastre seus alunos na aba <strong>Alunos</strong> com plano e vínculo familiar para
             acompanhar vencimentos, descontos e pagamentos aqui.
           </p>
         </div>
@@ -592,7 +691,7 @@ export function PaymentsTab({
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-800 bg-amber-100 border border-amber-200 rounded-full px-2.5 py-0.5">
                             <Users className="w-3.5 h-3.5" />
-                            Responsável
+                            {group.hasExplicitGuardian ? 'Responsável' : 'Família / Irmãos'}
                           </span>
                           {relations.map((rel) => (
                             <span
@@ -604,7 +703,7 @@ export function PaymentsTab({
                           ))}
                         </div>
                         <h3 className="text-base font-extrabold text-stone-900">
-                          {group.guardianName}
+                          {group.guardianLabel}
                         </h3>
                       </div>
 
@@ -647,92 +746,106 @@ export function PaymentsTab({
 
                   {/* Membros da Família */}
                   <div className="divide-y divide-stone-100">
-                    {group.members.map((item) => (
-                      <div
-                        key={item.student.id}
-                        className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
+                    {group.members.map((item) => {
+                      const pkgBadge = formatPackageBadge(item);
+                      return (
+                        <div
+                          key={item.student.id}
+                          className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => onSelectStudent(item.student.id)}
+                                className="font-bold text-sm text-stone-900 hover:text-amber-700 text-left cursor-pointer"
+                              >
+                                {item.student.name}
+                              </button>
+                              <span
+                                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${getPlanBadgeClass(item.plan)}`}
+                              >
+                                {item.plan}
+                              </span>
+                              {pkgBadge && (
+                                <span className="inline-flex items-center rounded-full bg-stone-100 border border-stone-200 px-2 py-0.5 text-[10px] font-semibold text-stone-700">
+                                  {pkgBadge}
+                                </span>
+                              )}
+                              {item.isOverdue && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                                  <AlertCircle className="w-3 h-3" />
+                                  Atrasado
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-stone-500">
+                              <span>Vence dia {item.dueDay}</span>
+                              <span>•</span>
+                              <span className="font-bold text-stone-800">
+                                {formatCurrencyBRL(item.finalAmount)}
+                              </span>
+                              {item.installments > 1 && (
+                                <span className="text-[11px] text-stone-500">
+                                  (total {formatCurrencyBRL(item.finalAmount * item.installments)})
+                                </span>
+                              )}
+                              {item.discountPercent > 0 && (
+                                <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-1.5 py-0.2">
+                                  -{item.discountPercent}%
+                                </span>
+                              )}
+                              {item.isPaid && item.paidAt && (
+                                <span className="text-[11px] text-emerald-700 font-semibold">
+                                  Pago em {formatDateBR(item.paidAt)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
-                              onClick={() => onSelectStudent(item.student.id)}
-                              className="font-bold text-sm text-stone-900 hover:text-amber-700 text-left cursor-pointer"
+                              onClick={() => toggleStudentPaid(item)}
+                              className={`min-h-[34px] rounded-xl px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1 border cursor-pointer ${
+                                item.isPaid
+                                  ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                  : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
+                              }`}
                             >
-                              {item.student.name}
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>{item.isPaid ? 'Pago' : 'Pendente'}</span>
                             </button>
-                            <span
-                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${getPlanBadgeClass(item.plan)}`}
+
+                            <button
+                              type="button"
+                              onClick={() => setCalculatorStudentId(item.student.id)}
+                              aria-label={`Calcular desconto para ${item.student.name}`}
+                              className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-indigo-700 flex items-center justify-center cursor-pointer"
                             >
-                              {item.plan}
-                            </span>
-                            {item.isOverdue && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-700">
-                                <AlertCircle className="w-3 h-3" />
-                                Atrasado
-                              </span>
-                            )}
-                          </div>
+                              <Calculator className="w-4 h-4" />
+                            </button>
 
-                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-stone-500">
-                            <span>Vence dia {item.dueDay}</span>
-                            <span>•</span>
-                            <span className="font-bold text-stone-800">
-                              {formatCurrencyBRL(item.finalAmount)}
-                            </span>
-                            {item.discountPercent > 0 && (
-                              <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-1.5 py-0.2">
-                                -{item.discountPercent}%
-                              </span>
-                            )}
-                            {item.isPaid && item.paidAt && (
-                              <span className="text-[11px] text-emerald-700 font-semibold">
-                                Pago em {formatDateBR(item.paidAt)}
-                              </span>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => setEditingBillingStudentId(item.student.id)}
+                              aria-label={`Editar cobrança de ${item.student.name}`}
+                              className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-amber-700 flex items-center justify-center cursor-pointer"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
                           </div>
                         </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => toggleStudentPaid(item)}
-                            className={`min-h-[34px] rounded-xl px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1 border cursor-pointer ${
-                              item.isPaid
-                                ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                                : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
-                            }`}
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>{item.isPaid ? 'Pago' : 'Pendente'}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setCalculatorStudentId(item.student.id)}
-                            aria-label={`Calcular desconto para ${item.student.name}`}
-                            className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-indigo-700 flex items-center justify-center cursor-pointer"
-                          >
-                            <Calculator className="w-4 h-4" />
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setEditingBillingStudentId(item.student.id)}
-                            aria-label={`Editar cobrança de ${item.student.name}`}
-                            className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-amber-700 flex items-center justify-center cursor-pointer"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </section>
               );
             }
 
             const item = group.members[0];
+            const pkgBadge = formatPackageBadge(item);
             return (
               <div
                 key={group.key}
@@ -759,6 +872,11 @@ export function PaymentsTab({
                       >
                         {item.plan}
                       </span>
+                      {pkgBadge && (
+                        <span className="inline-flex items-center rounded-full bg-stone-100 border border-stone-200 px-2 py-0.5 text-[10px] font-semibold text-stone-700">
+                          {pkgBadge}
+                        </span>
+                      )}
                       {item.familyRelation !== 'Individual' && (
                         <span className="inline-flex items-center rounded-full bg-indigo-100 border border-indigo-200 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800">
                           {item.familyRelation}
@@ -778,6 +896,14 @@ export function PaymentsTab({
                         <>
                           <span>•</span>
                           <span>Resp.: {item.guardianName}</span>
+                        </>
+                      )}
+                      {item.installments > 1 && (
+                        <>
+                          <span>•</span>
+                          <span>
+                            Total pacote: {formatCurrencyBRL(item.finalAmount * item.installments)}
+                          </span>
                         </>
                       )}
                       {item.isPaid && item.paidAt && (
@@ -880,10 +1006,21 @@ export function PaymentsTab({
       <StudentBillingModal
         isOpen={Boolean(editingStudent)}
         student={editingStudent}
+        allStudents={students}
         paymentDefaults={paymentDefaults}
         existingGuardians={existingGuardians}
         onClose={() => setEditingBillingStudentId(null)}
-        onSave={handleSaveBilling}
+        onSave={(studentId, billing, linkedStudentId) => {
+          onSaveStudentBilling(studentId, billing, linkedStudentId);
+          setEditingBillingStudentId(null);
+        }}
+      />
+
+      <PaymentPinModal
+        isOpen={isPinModalOpen}
+        currentPin={paymentPin}
+        onClose={() => setIsPinModalOpen(false)}
+        onSavePin={onUpdatePaymentPin}
       />
     </div>
   );

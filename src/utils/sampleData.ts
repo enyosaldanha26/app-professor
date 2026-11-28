@@ -1,9 +1,17 @@
 import type { AppData, Song, Student } from '../types';
-import { DEFAULT_PAYMENT_VALUES, getTodayLocalISO } from '../utils/date';
+import {
+  DEFAULT_PAYMENT_VALUES,
+  computePlanPricing,
+  getCurrentMonthKey,
+  getTodayLocalISO,
+  shiftMonthKey,
+} from '../utils/date';
 
 export function getSampleData(): AppData {
   const now = new Date().toISOString();
   const today = getTodayLocalISO();
+  const started16MonthsAgo = shiftMonthKey(getCurrentMonthKey(), -16);
+  const started5MonthsAgo = shiftMonthKey(getCurrentMonthKey(), -5);
 
   const songs: Song[] = [
     {
@@ -47,11 +55,26 @@ export function getSampleData(): AppData {
     },
   ];
 
+  const lucasPricing = computePlanPricing(
+    40,
+    'Pacote Semestral',
+    DEFAULT_PAYMENT_VALUES,
+    20,
+    '6x',
+  );
+  const sofiaPricing = computePlanPricing(
+    30,
+    'Pacote Mensal',
+    DEFAULT_PAYMENT_VALUES,
+  );
+
   const students: Student[] = [
     {
       id: 'student_sample_1',
       name: 'Lucas Almeida',
+      birthDate: '2012-05-14',
       age: 14,
+      startedMonth: started16MonthsAgo,
       lessonType: 'Violão',
       lessonTypes: ['Violão', 'Guitarra'],
       dayOfWeek: 'Quarta-feira',
@@ -67,18 +90,25 @@ export function getSampleData(): AppData {
           guitarRole: 'Base',
         },
       ],
-      lessonNotes: 'Praticando batida de Pop Rock e passagem de G para Em sem pausar a mão direita.',
+      lessonNotes:
+        'Praticando batida de Pop Rock e passagem de G para Em sem pausar a mão direita.',
       nextLessonSongIds: ['song_sample_2'],
       nextLessonSongRoles: {},
       nextLessonToLearn: ['Anna Júlia - Los Hermanos'],
       nextLessonNotes: 'Trazer cifra simplificada e metrônomo em 85 BPM.',
       nextLessonNothingNew: false,
+      futureSongIds: ['song_sample_2'],
+      futureSongsCustom: ['Pais e Filhos - Legião Urbana'],
       history: [],
       billing: {
-        plan: 'Pacote Mensal',
-        baseAmount: DEFAULT_PAYMENT_VALUES['Pacote Mensal'],
+        plan: 'Pacote Semestral',
+        packageLessons: lucasPricing.lessons,
+        paymentCondition: '6x',
+        installments: lucasPricing.installments,
+        packageTotalAmount: lucasPricing.packageTotalAmount,
+        baseAmount: lucasPricing.baseAmount,
         discountPercent: 0,
-        finalAmount: DEFAULT_PAYMENT_VALUES['Pacote Mensal'],
+        finalAmount: lucasPricing.baseAmount,
         dueDay: 10,
         guardianName: 'Carla Almeida',
         familyRelation: 'Individual',
@@ -90,7 +120,9 @@ export function getSampleData(): AppData {
     {
       id: 'student_sample_2',
       name: 'Sofia Martins',
+      birthDate: '2018-03-22',
       age: 8,
+      startedMonth: started5MonthsAgo,
       lessonType: 'Musicalização',
       lessonTypes: ['Musicalização'],
       dayOfWeek: 'Quinta-feira',
@@ -111,12 +143,18 @@ export function getSampleData(): AppData {
       nextLessonToLearn: ['Brilha Brilha Estrelinha'],
       nextLessonNotes: 'Levar chocalho e jogo de memória das notas.',
       nextLessonNothingNew: false,
+      futureSongIds: [],
+      futureSongsCustom: ['Aquarela - Toquinho'],
       history: [],
       billing: {
-        plan: 'Pacote Semestral',
-        baseAmount: DEFAULT_PAYMENT_VALUES['Pacote Semestral'],
-        discountPercent: 10,
-        finalAmount: 162,
+        plan: 'Pacote Mensal',
+        packageLessons: sofiaPricing.lessons,
+        paymentCondition: 'À vista',
+        installments: 1,
+        packageTotalAmount: sofiaPricing.packageTotalAmount,
+        baseAmount: sofiaPricing.baseAmount,
+        discountPercent: 0,
+        finalAmount: sofiaPricing.baseAmount,
         dueDay: 10,
         guardianName: 'Fernanda Martins',
         familyRelation: 'Mãe e filho(a)',
@@ -132,6 +170,7 @@ export function getSampleData(): AppData {
     songs,
     customRhythms: [],
     paymentDefaults: { ...DEFAULT_PAYMENT_VALUES },
+    paymentPin: '',
     updatedAt: now,
   };
 }

@@ -98,8 +98,10 @@ export function Layout({
             <Music2 className="w-5 h-5" />
           </div>
           <div>
-            <p className="font-extrabold text-lg leading-none text-stone-900">Acorde</p>
-            <p className="text-xs text-stone-500 mt-1">Aulas de Música</p>
+            <p className="font-extrabold text-base leading-tight text-stone-900">
+              Gestor de Aulas
+            </p>
+            <p className="text-xs text-stone-500 mt-0.5">Aulas de Música</p>
           </div>
         </div>
 
@@ -179,7 +181,9 @@ export function Layout({
             <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-amber-500 to-amber-700 text-white flex items-center justify-center shadow-xs">
               <Music2 className="w-4 h-4" />
             </div>
-            <span className="font-extrabold text-base tracking-tight text-stone-900">Acorde</span>
+            <span className="font-extrabold text-base tracking-tight text-stone-900">
+              Gestor de Aulas
+            </span>
           </div>
 
           <div className="flex items-center gap-2">

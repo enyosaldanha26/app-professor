@@ -14,8 +14,10 @@ import {
   Edit3,
   History,
   ListMusic,
+  Play,
   Plus,
   RotateCcw,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -32,10 +34,12 @@ import {
   formatDateBR,
   formatSongLabel,
   formatTimeBR,
+  formatTimeWithTeacher,
   formatWeeksLabel,
   getInstrumentStyles,
   getPerformanceStyles,
   getSongLevelStyles,
+  getStudentAge,
   getTodayLocalISO,
 } from '../utils/date';
 import { CompleteSongModal } from './CompleteSongModal';
@@ -48,8 +52,9 @@ interface StudentDetailViewProps {
   onEdit: () => void;
   onDelete: () => void;
   onUpdateStudent: (updated: Student, immediate?: boolean) => void;
-  onOpenSongPicker: (target: 'working' | 'next') => void;
+  onOpenSongPicker: (target: 'working' | 'next' | 'future') => void;
   onQuickCreateSongFromTodo: (itemText: string, index: number) => void;
+  onQuickStartCustomFutureSong: (itemText: string, index: number) => void;
   onNotify: (message: string) => void;
 }
 
@@ -62,12 +67,15 @@ export function StudentDetailView({
   onUpdateStudent,
   onOpenSongPicker,
   onQuickCreateSongFromTodo,
+  onQuickStartCustomFutureSong,
   onNotify,
 }: StudentDetailViewProps) {
   const [isEditingContent, setIsEditingContent] = useState(false);
   const [isEditingNext, setIsEditingNext] = useState(false);
+  const [isEditingFuture, setIsEditingFuture] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [nextSongInput, setNextSongInput] = useState('');
+  const [futureSongInput, setFutureSongInput] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [completingEntryId, setCompletingEntryId] = useState<string | null>(null);
@@ -75,9 +83,11 @@ export function StudentDetailView({
   useEffect(() => {
     setIsEditingContent(false);
     setIsEditingNext(false);
+    setIsEditingFuture(false);
     setIsProfileOpen(false);
     setConfirmDelete(false);
     setNextSongInput('');
+    setFutureSongInput('');
     setCompletingEntryId(null);
   }, [student.id]);
 
@@ -111,6 +121,19 @@ export function StudentDetailView({
         .filter((s): s is Song => Boolean(s)),
     [student.nextLessonSongIds, songMap],
   );
+
+  const futureSongsFromLibrary = useMemo(
+    () =>
+      (student.futureSongIds || [])
+        .map((id) => songMap.get(id))
+        .filter((s): s is Song => Boolean(s)),
+    [student.futureSongIds, songMap],
+  );
+
+  const studentAge = getStudentAge(student);
+  const timeWithTeacher = formatTimeWithTeacher(student.startedMonth);
+  const isFutureEmpty =
+    futureSongsFromLibrary.length === 0 && (student.futureSongsCustom || []).length === 0;
 
   const completingEntry = useMemo(
     () => student.songProgress.find((entry) => entry.id === completingEntryId) || null,
@@ -271,6 +294,90 @@ export function StudentDetailView({
     );
   };
 
+  const handleAddFutureCustom = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const trimmed = futureSongInput.trim();
+    if (!trimmed) return;
+    const current = student.futureSongsCustom || [];
+    onUpdateStudent(
+      {
+        ...student,
+        futureSongsCustom: [...current, trimmed],
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+    setFutureSongInput('');
+  };
+
+  const handleRemoveFutureCustom = (index: number) => {
+    const current = student.futureSongsCustom || [];
+    onUpdateStudent(
+      {
+        ...student,
+        futureSongsCustom: current.filter((_, idx) => idx !== index),
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+  };
+
+  const handleRemoveFutureLibrarySong = (songId: string) => {
+    onUpdateStudent(
+      {
+        ...student,
+        futureSongIds: (student.futureSongIds || []).filter((id) => id !== songId),
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+  };
+
+  const handleStartFutureLibrarySong = (song: Song) => {
+    const nextFutureIds = (student.futureSongIds || []).filter((id) => id !== song.id);
+    const alreadyActive = student.songProgress.some(
+      (entry) => entry.songId === song.id && entry.status === 'active',
+    );
+    if (alreadyActive) {
+      onUpdateStudent(
+        {
+          ...student,
+          futureSongIds: nextFutureIds,
+          updatedAt: new Date().toISOString(),
+        },
+        true,
+      );
+      onNotify(`"${song.title}" já está no conteúdo da aula.`);
+      return;
+    }
+
+    const newEntry: StudentSongProgress = {
+      id: `prog_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      songId: song.id,
+      startedAt: getTodayLocalISO(),
+      status: 'active',
+    };
+    const nextProgress = [...student.songProgress, newEntry];
+    const activeIds = Array.from(
+      new Set(
+        nextProgress
+          .filter((item) => item.status === 'active')
+          .map((item) => item.songId),
+      ),
+    );
+    onUpdateStudent(
+      {
+        ...student,
+        futureSongIds: nextFutureIds,
+        songProgress: nextProgress,
+        workingSongIds: activeIds,
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+    onNotify(`"${song.title}" movida para o conteúdo da aula!`);
+  };
+
   return (
     <div className="space-y-4">
       {/* Topo com Voltar / Excluir */}
@@ -330,9 +437,9 @@ export function StudentDetailView({
               <h1 className="text-lg sm:text-xl font-extrabold text-stone-900 leading-snug">
                 {student.name}
               </h1>
-              {student.age !== '' && (
+              {studentAge !== '' && (
                 <span className="text-xs font-semibold text-stone-500">
-                  • {student.age} {student.age === 1 ? 'ano' : 'anos'}
+                  • {studentAge} {studentAge === 1 ? 'ano' : 'anos'}
                 </span>
               )}
             </div>
@@ -366,6 +473,12 @@ export function StudentDetailView({
               </span>
               <span className="text-stone-300">•</span>
               <span>{student.durationMinutes} min</span>
+              {timeWithTeacher && (
+                <>
+                  <span className="text-stone-300">•</span>
+                  <span className="font-bold text-emerald-700">{timeWithTeacher}</span>
+                </>
+              )}
             </div>
             <span className="text-[11px] font-semibold text-amber-700">
               Ver ficha e repertório
@@ -936,6 +1049,222 @@ export function StudentDetailView({
             <button
               type="button"
               onClick={() => setIsEditingNext(false)}
+              className="w-full min-h-[42px] rounded-2xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold cursor-pointer"
+            >
+              Concluir edição
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* Repertório Futuro */}
+      <section className="bg-white rounded-3xl border border-stone-200/80 p-4 sm:p-5 space-y-3 shadow-2xs">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-violet-100 text-violet-700 flex items-center justify-center shrink-0">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-bold text-stone-900">
+                Repertório Futuro
+              </h2>
+              <p className="text-xs text-stone-500">
+                {isFutureEmpty
+                  ? 'Músicas que o aluno tem interesse em aprender'
+                  : `${futureSongsFromLibrary.length + (student.futureSongsCustom || []).length} música(s) na lista de desejos`}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsEditingFuture((prev) => !prev)}
+            className={`min-h-[34px] rounded-xl px-2.5 py-1 text-xs font-semibold inline-flex items-center gap-1.5 border shrink-0 cursor-pointer transition ${
+              isEditingFuture
+                ? 'bg-stone-900 text-white border-stone-900'
+                : 'bg-stone-50 hover:bg-stone-100 text-stone-700 border-stone-200'
+            }`}
+          >
+            {isEditingFuture ? (
+              <>
+                <Check className="w-3.5 h-3.5" />
+                <span>Fechar</span>
+              </>
+            ) : (
+              <>
+                {isFutureEmpty ? <Plus className="w-3.5 h-3.5" /> : <Edit3 className="w-3.5 h-3.5" />}
+                <span>{isFutureEmpty ? 'Adicionar' : 'Editar'}</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {!isEditingFuture ? (
+          isFutureEmpty ? (
+            <div className="rounded-2xl border border-dashed border-stone-200 bg-stone-50/70 px-3.5 py-3.5 text-center">
+              <p className="text-xs text-stone-500">
+                Nenhuma música no repertório futuro. Toque em <strong>Adicionar</strong> para anotar os pedidos do aluno.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {futureSongsFromLibrary.map((song) => (
+                <div
+                  key={song.id}
+                  className="rounded-2xl border border-violet-200/70 bg-violet-50/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-stone-900 truncate">
+                      {formatSongLabel(song)}
+                    </p>
+                    <p className="text-xs text-stone-500 truncate">
+                      {[
+                        song.instruments.join(' / '),
+                        song.level,
+                        song.strumming ? `Batida: ${song.strumming}` : '',
+                        formatChordCountLabel(song.chordCount),
+                        song.hasBarre ? 'Pestana' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' • ')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleStartFutureLibrarySong(song)}
+                    className="min-h-[32px] px-2.5 py-1 rounded-xl bg-white border border-violet-200 hover:bg-violet-100/70 text-[11px] font-bold text-violet-800 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>Iniciar</span>
+                  </button>
+                </div>
+              ))}
+              {(student.futureSongsCustom || []).map((item, idx) => (
+                <div
+                  key={`${item}-${idx}`}
+                  className="rounded-2xl border border-violet-200/70 bg-violet-50/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span className="text-sm font-semibold text-stone-800">{item}</span>
+                  <button
+                    type="button"
+                    onClick={() => onQuickStartCustomFutureSong(item, idx)}
+                    className="min-h-[32px] px-2.5 py-1 rounded-xl bg-white border border-violet-200 hover:bg-violet-100/70 text-[11px] font-bold text-violet-800 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>Iniciar</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )
+        ) : (
+          <div className="space-y-3 pt-1">
+            <div className="flex flex-col sm:flex-row gap-2">
+              <form onSubmit={handleAddFutureCustom} className="flex-1 flex gap-2">
+                <input
+                  type="text"
+                  value={futureSongInput}
+                  onChange={(e) => setFutureSongInput(e.target.value)}
+                  placeholder="Música que o aluno quer aprender..."
+                  className="flex-1 min-h-[44px] rounded-2xl border border-stone-200 bg-stone-50 focus:bg-white px-3.5 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+                <button
+                  type="submit"
+                  aria-label="Adicionar ao repertório futuro"
+                  className="min-h-[44px] rounded-2xl bg-stone-900 hover:bg-stone-800 text-white font-semibold text-sm px-3.5 inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </form>
+
+              <button
+                type="button"
+                onClick={() => onOpenSongPicker('future')}
+                className="min-h-[44px] rounded-2xl border border-stone-200 hover:bg-stone-50 text-stone-700 font-semibold text-xs px-3.5 py-2 inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4 text-violet-600" />
+                <span>Escolher do repertório</span>
+              </button>
+            </div>
+
+            {futureSongsFromLibrary.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
+                  Do catálogo de músicas
+                </p>
+                {futureSongsFromLibrary.map((song) => (
+                  <div
+                    key={song.id}
+                    className="rounded-2xl border border-violet-200/70 bg-violet-50/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-stone-900 truncate">
+                        {formatSongLabel(song)}
+                      </p>
+                      <p className="text-xs text-stone-500 truncate">
+                        {song.instruments.join(' / ')} • {song.level}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleStartFutureLibrarySong(song)}
+                        className="px-2.5 py-1 rounded-xl bg-white border border-violet-200 hover:bg-violet-100/70 text-[11px] font-semibold text-violet-800 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Play className="w-3 h-3" />
+                        <span>Iniciar</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveFutureLibrarySong(song.id)}
+                        aria-label={`Remover ${song.title}`}
+                        className="w-7 h-7 rounded-full hover:bg-rose-100 text-stone-400 hover:text-rose-600 flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {(student.futureSongsCustom || []).length > 0 && (
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
+                  Anotadas manualmente
+                </p>
+                {(student.futureSongsCustom || []).map((item, idx) => (
+                  <div
+                    key={`${item}-${idx}`}
+                    className="rounded-2xl border border-violet-200/70 bg-violet-50/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span className="text-sm font-semibold text-stone-800">{item}</span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onQuickStartCustomFutureSong(item, idx)}
+                        className="px-2.5 py-1 rounded-xl bg-white border border-violet-200 hover:bg-violet-100/70 text-[11px] font-semibold text-violet-800 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Play className="w-3 h-3" />
+                        <span>Iniciar</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveFutureCustom(idx)}
+                        aria-label={`Remover ${item}`}
+                        className="w-7 h-7 rounded-full hover:bg-rose-100 text-stone-400 hover:text-rose-600 flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setIsEditingFuture(false)}
               className="w-full min-h-[42px] rounded-2xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold cursor-pointer"
             >
               Concluir edição

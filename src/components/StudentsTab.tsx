@@ -16,6 +16,7 @@ import {
   formatSongLabel,
   formatTimeBR,
   getInstrumentStyles,
+  getStudentAge,
 } from '../utils/date';
 
 interface StudentsTabProps {
@@ -179,6 +180,7 @@ export function StudentsTab({
             const primaryStyles = getInstrumentStyles(
               student.lessonTypes[0] || student.lessonType,
             );
+            const displayAge = getStudentAge(student);
             const activeEntries = student.songProgress.filter((p) => p.status === 'active');
             const completedCount = student.songProgress.filter(
               (p) => p.status === 'completed',
@@ -199,9 +201,9 @@ export function StudentsTab({
                     <h3 className="font-bold text-base text-stone-900 truncate">
                       {student.name}
                     </h3>
-                    {student.age !== '' && (
+                    {displayAge !== '' && (
                       <span className="text-xs font-medium text-stone-500">
-                        {student.age} {student.age === 1 ? 'ano' : 'anos'}
+                        {displayAge} {displayAge === 1 ? 'ano' : 'anos'}
                       </span>
                     )}
                     {student.lessonTypes.map((type) => {

@@ -1,6 +1,6 @@
 {
-  "name": "Acorde — Gestão de Aulas de Música",
-  "short_name": "Acorde",
+  "name": "Gestor de Aulas — Gestão de Aulas de Música",
+  "short_name": "Gestor de Aulas",
   "description": "Organize seus alunos de violão, guitarra e musicalização, repertório de músicas e agenda semanal.",
   "start_url": "./",
   "display": "standalone",
