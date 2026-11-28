@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { User } from 'firebase/auth';
 import {
   CalendarDays,
+  ClipboardList,
   Cloud,
   CloudOff,
   Loader2,
@@ -17,6 +18,7 @@ interface LayoutProps {
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
   studentCount: number;
+  planningCount?: number;
   songCount: number;
   user: User | null;
   syncStatus: SyncStatus;
@@ -30,6 +32,7 @@ const NAV_ITEMS: Array<{
   icon: typeof Users;
 }> = [
   { id: 'alunos', label: 'Alunos', icon: Users },
+  { id: 'planejamento', label: 'Planejamento', icon: ClipboardList },
   { id: 'musicas', label: 'Músicas', icon: Music },
   { id: 'calendario', label: 'Calendário', icon: CalendarDays },
   { id: 'pagamento', label: 'Pagamento', icon: Wallet },
@@ -75,6 +78,7 @@ export function Layout({
   activeTab,
   onTabChange,
   studentCount,
+  planningCount = 0,
   songCount,
   user,
   syncStatus,
@@ -85,6 +89,7 @@ export function Layout({
 
   const getCountForTab = (tab: ActiveTab): number | null => {
     if (tab === 'alunos') return studentCount;
+    if (tab === 'planejamento') return planningCount > 0 ? planningCount : null;
     if (tab === 'musicas') return songCount;
     return null;
   };
@@ -221,7 +226,7 @@ export function Layout({
         aria-label="Abas principais"
         className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-stone-200 pb-safe"
       >
-        <div className="grid grid-cols-4 h-16">
+        <div className="grid grid-cols-5 h-16">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -230,18 +235,22 @@ export function Layout({
                 key={item.id}
                 type="button"
                 onClick={() => onTabChange(item.id)}
-                className={`flex flex-col items-center justify-center gap-1 min-h-[48px] transition cursor-pointer ${
+                className={`flex flex-col items-center justify-center gap-1 min-h-[48px] px-0.5 transition cursor-pointer ${
                   active ? 'text-amber-700' : 'text-stone-500 hover:text-stone-800'
                 }`}
               >
                 <div
-                  className={`px-3 py-1 rounded-full transition ${
+                  className={`px-2 py-1 rounded-full transition ${
                     active ? 'bg-amber-100/90' : 'bg-transparent'
                   }`}
                 >
                   <Icon className="w-5 h-5" strokeWidth={active ? 2.4 : 2} />
                 </div>
-                <span className={`text-[11px] leading-none ${active ? 'font-bold' : 'font-medium'}`}>
+                <span
+                  className={`text-[10px] leading-none truncate max-w-full px-0.5 ${
+                    active ? 'font-bold' : 'font-medium'
+                  }`}
+                >
                   {item.label}
                 </span>
               </button>

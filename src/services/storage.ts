@@ -181,8 +181,8 @@ function normalizeSong(raw: Partial<Song> & { rhythm?: unknown }): Song {
 }
 
 function normalizeHistoryRecord(raw: Partial<LessonRecord>): LessonRecord {
-  return {
-    id: String(raw.id || ''),
+  const entry: LessonRecord = {
+    id: String(raw.id || createId('lesson')),
     date: String(raw.date || getTodayLocalISO()),
     songIds: Array.isArray(raw.songIds) ? raw.songIds.map(String) : [],
     notes: String(raw.notes || ''),
@@ -190,6 +190,29 @@ function normalizeHistoryRecord(raw: Partial<LessonRecord>): LessonRecord {
     nextLessonToLearn: Array.isArray(raw.nextLessonToLearn) ? raw.nextLessonToLearn.map(String) : [],
     nextLessonNotes: String(raw.nextLessonNotes || ''),
   };
+  if (raw.contentPending === true) {
+    entry.contentPending = true;
+  }
+  if (raw.paymentStatus === 'paid' || raw.paymentStatus === 'pending') {
+    entry.paymentStatus = raw.paymentStatus;
+  }
+  if (typeof raw.paidAt === 'string' && raw.paidAt.trim()) {
+    entry.paidAt = raw.paidAt.trim();
+  }
+  if (
+    typeof raw.amountPaid === 'number' &&
+    Number.isFinite(raw.amountPaid) &&
+    raw.amountPaid >= 0
+  ) {
+    entry.amountPaid = raw.amountPaid;
+  }
+  if (isValidPaymentMethod(raw.paymentMethod)) {
+    entry.paymentMethod = raw.paymentMethod;
+  }
+  if (typeof raw.paymentNote === 'string' && raw.paymentNote.trim()) {
+    entry.paymentNote = raw.paymentNote.trim();
+  }
+  return entry;
 }
 
 function normalizeSongProgress(raw: Partial<StudentSongProgress>): StudentSongProgress {

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type {
   FamilyRelation,
+  LessonRecord,
   PaymentCondition,
   PaymentDefaults,
   PaymentMethod,
@@ -46,7 +47,7 @@ import {
 } from './DiscountCalculatorModal';
 import { PaymentDefaultsModal } from './PaymentDefaultsModal';
 import { PaymentPinModal } from './PaymentPinGate';
-import { PaymentRecordModal } from './PaymentRecordModal';
+import { FamilyPaymentModal, PaymentRecordModal } from './PaymentRecordModal';
 import { StudentBillingModal } from './StudentBillingModal';
 
 interface PaymentsTabProps {
@@ -92,6 +93,10 @@ interface ResolvedStudentBilling {
   note?: string;
   effectivePaidAmount: number;
   isOverdue: boolean;
+  monthLessons: LessonRecord[];
+  monthExpectedAmount: number;
+  monthReceivedAmount: number;
+  monthPendingAmount: number;
 }
 
 interface BillingGroup {
@@ -155,6 +160,13 @@ export function PaymentsTab({
     studentId: string;
     monthKey: string;
   } | null>(null);
+  const [editingLessonTarget, setEditingLessonTarget] = useState<{
+    studentId: string;
+    lessonId: string;
+  } | null>(null);
+  const [editingFamilyGroup, setEditingFamilyGroup] = useState<BillingGroup | null>(
+    null,
+  );
 
   const currentMonthKey = getCurrentMonthKey();
   const semesterInfo = useMemo(() => getSemesterInfo(monthKey), [monthKey]);
@@ -169,6 +181,7 @@ export function PaymentsTab({
   }, [students]);
 
   const resolvedList = useMemo<ResolvedStudentBilling[]>(() => {
+    const todayISO = getTodayLocalISO();
     return students
       .map((student) => {
         const hasBilling = Boolean(
@@ -214,19 +227,74 @@ export function PaymentsTab({
         const familyGroupId = (student.billing?.familyGroupId || '').trim();
         const familyRelation = student.billing?.familyRelation || 'Individual';
 
+        const isIndividualPlan = hasBilling && plan === 'Aula Individual';
+        const monthLessons = isIndividualPlan
+          ? (student.history || [])
+              .filter((rec) => rec.date.startsWith(`${monthKey}-`))
+              .sort((a, b) => a.date.localeCompare(b.date))
+          : [];
+
         const record = student.paymentRecords?.[monthKey];
-        const isPaid = hasBilling && record?.status === 'paid';
-        const effectivePaidAmount =
-          isPaid && typeof record?.amountPaid === 'number'
-            ? record.amountPaid
-            : finalAmount;
-        const beforeStudentStart = Boolean(
-          student.startedMonth && monthKey < student.startedMonth,
-        );
-        const isOverdue =
-          hasBilling &&
-          !beforeStudentStart &&
-          isPaymentOverdue(monthKey, dueDay, isPaid);
+        let isPaid = false;
+        let paidAt: string | undefined;
+        let paymentMethod: PaymentMethod | undefined;
+        let note: string | undefined;
+        let effectivePaidAmount = finalAmount;
+        let isOverdue = false;
+        let monthExpectedAmount = 0;
+        let monthReceivedAmount = 0;
+        let monthPendingAmount = 0;
+
+        if (isIndividualPlan) {
+          for (const rec of monthLessons) {
+            const lessonPaid = rec.paymentStatus === 'paid';
+            const amt = lessonPaid
+              ? typeof rec.amountPaid === 'number'
+                ? rec.amountPaid
+                : finalAmount
+              : finalAmount;
+            monthExpectedAmount += amt;
+            if (lessonPaid) {
+              monthReceivedAmount += amt;
+            } else {
+              monthPendingAmount += finalAmount;
+            }
+          }
+          monthExpectedAmount = Math.round(monthExpectedAmount * 100) / 100;
+          monthReceivedAmount = Math.round(monthReceivedAmount * 100) / 100;
+          monthPendingAmount = Math.round(monthPendingAmount * 100) / 100;
+
+          isPaid =
+            monthLessons.length > 0 &&
+            monthLessons.every((rec) => rec.paymentStatus === 'paid');
+          isOverdue = monthLessons.some(
+            (rec) => rec.paymentStatus !== 'paid' && rec.date < todayISO,
+          );
+          effectivePaidAmount = monthReceivedAmount;
+          const latestPaid = [...monthLessons]
+            .reverse()
+            .find((rec) => rec.paymentStatus === 'paid');
+          paidAt = latestPaid?.paidAt;
+          paymentMethod = latestPaid?.paymentMethod;
+          note = latestPaid?.paymentNote;
+        } else if (hasBilling) {
+          isPaid = record?.status === 'paid';
+          paidAt = record?.paidAt;
+          paymentMethod = record?.paymentMethod;
+          note = record?.note;
+          effectivePaidAmount =
+            isPaid && typeof record?.amountPaid === 'number'
+              ? record.amountPaid
+              : finalAmount;
+          const beforeStudentStart = Boolean(
+            student.startedMonth && monthKey < student.startedMonth,
+          );
+          isOverdue =
+            !beforeStudentStart && isPaymentOverdue(monthKey, dueDay, isPaid);
+          monthExpectedAmount = isPaid ? effectivePaidAmount : finalAmount;
+          monthReceivedAmount = isPaid ? effectivePaidAmount : 0;
+          monthPendingAmount = isPaid ? 0 : finalAmount;
+        }
 
         return {
           student,
@@ -247,11 +315,15 @@ export function PaymentsTab({
           familyGroupId,
           familyRelation,
           isPaid,
-          paidAt: record?.paidAt,
-          paymentMethod: record?.paymentMethod,
-          note: record?.note,
+          paidAt,
+          paymentMethod,
+          note,
           effectivePaidAmount,
           isOverdue,
+          monthLessons,
+          monthExpectedAmount,
+          monthReceivedAmount,
+          monthPendingAmount,
         };
       })
       .sort((a, b) => a.student.name.localeCompare(b.student.name));
@@ -265,29 +337,26 @@ export function PaymentsTab({
 
     for (const item of resolvedList) {
       if (!item.hasBilling) continue;
-      if (item.isPaid) {
-        totalExpected += item.effectivePaidAmount;
-        totalReceived += item.effectivePaidAmount;
-      } else {
-        totalExpected += item.finalAmount;
-        totalPending += item.finalAmount;
-        if (item.isOverdue) overdueCount += 1;
-      }
+      totalExpected += item.monthExpectedAmount;
+      totalReceived += item.monthReceivedAmount;
+      totalPending += item.monthPendingAmount;
+      if (item.isOverdue) overdueCount += 1;
     }
 
     const percent =
       totalExpected > 0 ? Math.min(100, Math.round((totalReceived / totalExpected) * 100)) : 0;
 
     return {
-      totalExpected,
-      totalReceived,
-      totalPending,
+      totalExpected: Math.round(totalExpected * 100) / 100,
+      totalReceived: Math.round(totalReceived * 100) / 100,
+      totalPending: Math.round(totalPending * 100) / 100,
       overdueCount,
       percent,
     };
   }, [resolvedList]);
 
   const semesterSummary = useMemo(() => {
+    const todayISO = getTodayLocalISO();
     let semesterReceived = 0;
     let paidSlots = 0;
     let totalSlots = 0;
@@ -299,6 +368,26 @@ export function PaymentsTab({
 
       for (const item of resolvedList) {
         if (!item.hasBilling) continue;
+
+        if (item.plan === 'Aula Individual') {
+          const lessonsInMonth = (item.student.history || []).filter((rec) =>
+            rec.date.startsWith(`${mKey}-`),
+          );
+          for (const rec of lessonsInMonth) {
+            eligible += 1;
+            totalSlots += 1;
+            if (rec.paymentStatus === 'paid') {
+              paid += 1;
+              paidSlots += 1;
+              semesterReceived +=
+                typeof rec.amountPaid === 'number' ? rec.amountPaid : item.finalAmount;
+            } else if (rec.date < todayISO) {
+              anyOverdue = true;
+            }
+          }
+          continue;
+        }
+
         const rec = item.student.paymentRecords?.[mKey];
         const isPaidMonth = rec?.status === 'paid';
         const beforeStart = Boolean(
@@ -333,7 +422,12 @@ export function PaymentsTab({
       return { monthKey: mKey, shortLabel: formatShortMonthPT(mKey), tone };
     });
 
-    return { semesterReceived, paidSlots, totalSlots, monthIndicators };
+    return {
+      semesterReceived: Math.round(semesterReceived * 100) / 100,
+      paidSlots,
+      totalSlots,
+      monthIndicators,
+    };
   }, [resolvedList, semesterInfo]);
 
   const filteredList = useMemo(() => {
@@ -345,7 +439,12 @@ export function PaymentsTab({
       }
       if (planFilter !== 'all' && item.plan !== planFilter) return false;
       if (statusFilter === 'paid' && !item.isPaid) return false;
-      if (statusFilter === 'pending' && item.isPaid) return false;
+      if (
+        statusFilter === 'pending' &&
+        (item.isPaid || (item.plan === 'Aula Individual' && item.monthPendingAmount === 0))
+      ) {
+        return false;
+      }
       if (statusFilter === 'overdue' && !item.isOverdue) return false;
       return true;
     });
@@ -428,6 +527,24 @@ export function PaymentsTab({
     [resolvedList, editingRecordTarget],
   );
 
+  const editingLessonResolved = useMemo(
+    () =>
+      editingLessonTarget
+        ? resolvedList.find((r) => r.student.id === editingLessonTarget.studentId) || null
+        : null,
+    [resolvedList, editingLessonTarget],
+  );
+
+  const editingLessonRecord = useMemo(
+    () =>
+      editingLessonTarget && editingLessonResolved
+        ? editingLessonResolved.student.history.find(
+            (rec) => rec.id === editingLessonTarget.lessonId,
+          ) || null
+        : null,
+    [editingLessonTarget, editingLessonResolved],
+  );
+
   const handleSavePaymentRecord = (
     studentId: string,
     targetMonthKey: string,
@@ -472,91 +589,113 @@ export function PaymentsTab({
     );
   };
 
-  const renderSemesterMonthsGrid = (item: ResolvedStudentBilling) => (
-    <div className="space-y-1 pt-2 border-t border-stone-100">
-      <div className="flex items-center justify-between text-[10px] font-semibold text-stone-400">
-        <span>Meses do semestre ({semesterInfo.shortLabel})</span>
-        <span>Toque para editar/dar OK</span>
-      </div>
-      <div className="grid grid-cols-6 gap-1">
-        {semesterInfo.months.map((mKey) => {
-          const rec = item.student.paymentRecords?.[mKey];
-          const paid = rec?.status === 'paid';
-          const beforeStart = Boolean(
-            item.student.startedMonth && mKey < item.student.startedMonth,
-          );
-          const overdue =
-            !paid && !beforeStart && isPaymentOverdue(mKey, item.dueDay, false);
-          const isSelected = mKey === monthKey;
+  const handleSaveLessonPayment = (
+    studentId: string,
+    _unusedMonthKey: string,
+    record: StudentPaymentRecord,
+  ) => {
+    if (!editingLessonTarget) return;
+    const target = students.find((s) => s.id === studentId);
+    if (!target) return;
 
-          return (
-            <button
-              key={mKey}
-              type="button"
-              onClick={() =>
-                setEditingRecordTarget({
-                  studentId: item.student.id,
-                  monthKey: mKey,
-                })
-              }
-              aria-label={`Editar pagamento de ${item.student.name} em ${formatMonthLabelBR(mKey)}`}
-              className={`min-h-[34px] rounded-xl text-[11px] font-bold border transition cursor-pointer flex items-center justify-center gap-0.5 ${
-                paid
-                  ? 'bg-emerald-100 text-emerald-900 border-emerald-300 hover:bg-emerald-200/80'
-                  : overdue
-                    ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
-                    : beforeStart
-                      ? 'bg-stone-50/50 text-stone-400 border-stone-200/60 hover:bg-stone-100'
-                      : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-amber-50'
-              } ${isSelected ? 'ring-2 ring-amber-500/80 ring-offset-1' : ''}`}
-            >
-              <span>{formatShortMonthPT(mKey)}</span>
-              {paid ? <span>✓</span> : overdue ? <span>!</span> : null}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-
-  const toggleStudentPaid = (item: ResolvedStudentBilling) => {
-    const nextRecords = { ...(item.student.paymentRecords || {}) };
-    const nextRecord: StudentPaymentRecord = item.isPaid
-      ? { status: 'pending' }
-      : {
-          status: 'paid',
-          paidAt: getTodayLocalISO(),
-          amountPaid: item.finalAmount,
-        };
-    nextRecords[monthKey] = nextRecord;
+    const nextHistory = (target.history || []).map((rec) => {
+      if (rec.id !== editingLessonTarget.lessonId) return rec;
+      const updated: LessonRecord = {
+        id: rec.id,
+        date: rec.date,
+        songIds: rec.songIds,
+        notes: rec.notes,
+        nextLessonSongIds: rec.nextLessonSongIds,
+        nextLessonToLearn: rec.nextLessonToLearn,
+        nextLessonNotes: rec.nextLessonNotes,
+        paymentStatus: record.status,
+      };
+      if (rec.contentPending) {
+        updated.contentPending = true;
+      }
+      if (record.status === 'paid') {
+        updated.paidAt = record.paidAt || getTodayLocalISO();
+        if (typeof record.amountPaid === 'number') {
+          updated.amountPaid = record.amountPaid;
+        }
+        if (record.paymentMethod) {
+          updated.paymentMethod = record.paymentMethod;
+        }
+        if (record.note) {
+          updated.paymentNote = record.note;
+        }
+      }
+      return updated;
+    });
 
     onUpdateStudent(
       {
-        ...item.student,
-        paymentRecords: nextRecords,
+        ...target,
+        history: nextHistory,
         updatedAt: new Date().toISOString(),
       },
       true,
     );
+    setEditingLessonTarget(null);
     onNotify(
-      item.isPaid
-        ? `${item.student.name} marcado como pendente.`
-        : `Pagamento de ${item.student.name} registrado!`,
+      record.status === 'paid'
+        ? `Baixa da aula de ${target.name} registrada!`
+        : `Aula de ${target.name} marcada como pendente.`,
     );
   };
 
-  const toggleFamilyPaid = (group: BillingGroup) => {
-    const configuredMembers = group.members.filter((m) => m.hasBilling);
+  const handleConfirmFamilyPayment = (
+    targetStatus: 'paid' | 'pending',
+    paidAt: string,
+    paymentMethod?: PaymentMethod,
+  ) => {
+    if (!editingFamilyGroup) return;
+    const configuredMembers = editingFamilyGroup.members.filter((m) => m.hasBilling);
     if (configuredMembers.length === 0) return;
-    const allPaid = configuredMembers.every((m) => m.isPaid);
-    const today = getTodayLocalISO();
-    const now = new Date().toISOString();
 
+    const now = new Date().toISOString();
     const updated = configuredMembers.map((item) => {
+      if (item.plan === 'Aula Individual') {
+        const nextHistory = (item.student.history || []).map((rec) => {
+          if (!rec.date.startsWith(`${monthKey}-`)) return rec;
+          const baseRec: LessonRecord = {
+            id: rec.id,
+            date: rec.date,
+            songIds: rec.songIds,
+            notes: rec.notes,
+            nextLessonSongIds: rec.nextLessonSongIds,
+            nextLessonToLearn: rec.nextLessonToLearn,
+            nextLessonNotes: rec.nextLessonNotes,
+            paymentStatus: targetStatus,
+          };
+          if (rec.contentPending) baseRec.contentPending = true;
+          if (targetStatus === 'paid') {
+            baseRec.paidAt = paidAt;
+            baseRec.amountPaid = item.finalAmount;
+            if (paymentMethod) baseRec.paymentMethod = paymentMethod;
+          }
+          return baseRec;
+        });
+        return {
+          ...item.student,
+          history: nextHistory,
+          updatedAt: now,
+        };
+      }
+
       const nextRecords = { ...(item.student.paymentRecords || {}) };
-      nextRecords[monthKey] = allPaid
-        ? { status: 'pending' }
-        : { status: 'paid', paidAt: today, amountPaid: item.finalAmount };
+      if (targetStatus === 'pending') {
+        nextRecords[monthKey] = { status: 'pending' };
+      } else {
+        const paidRec: StudentPaymentRecord = {
+          status: 'paid',
+          paidAt,
+          amountPaid: item.finalAmount,
+        };
+        if (paymentMethod) paidRec.paymentMethod = paymentMethod;
+        nextRecords[monthKey] = paidRec;
+      }
+
       return {
         ...item.student,
         paymentRecords: nextRecords,
@@ -565,11 +704,202 @@ export function PaymentsTab({
     });
 
     onUpdateStudentsBatch(updated);
+    setEditingFamilyGroup(null);
     onNotify(
-      allPaid
-        ? `${group.guardianLabel} marcado como pendente.`
-        : `Pagamento de ${group.guardianLabel} registrado!`,
+      targetStatus === 'pending'
+        ? `${editingFamilyGroup.guardianLabel} marcado como pendente.`
+        : `Pagamento de ${editingFamilyGroup.guardianLabel} registrado!`,
     );
+  };
+
+  const renderIndividualLessonsList = (item: ResolvedStudentBilling) => (
+    <div className="rounded-2xl border border-teal-200/80 bg-teal-50/30 p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-bold text-teal-900">
+          Aulas dadas em {formatMonthLabelBR(monthKey)} ({item.monthLessons.length})
+        </span>
+        {item.monthLessons.length > 0 && item.monthPendingAmount > 0 && (
+          <span className="text-[11px] font-bold text-rose-700">
+            Em aberto: {formatCurrencyBRL(item.monthPendingAmount)}
+          </span>
+        )}
+      </div>
+
+      {item.monthLessons.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-teal-200 bg-white/80 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-stone-500">Nenhuma aula dada registrada neste mês.</span>
+          <button
+            type="button"
+            onClick={() => onSelectStudent(item.student.id)}
+            className="font-bold text-amber-700 hover:text-amber-800 cursor-pointer"
+          >
+            Registrar no aluno →
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          {item.monthLessons.map((rec) => {
+            const lessonPaid = rec.paymentStatus === 'paid';
+            const lessonAmt =
+              lessonPaid && typeof rec.amountPaid === 'number'
+                ? rec.amountPaid
+                : item.finalAmount;
+
+            return (
+              <div
+                key={rec.id}
+                className={`rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 ${
+                  lessonPaid
+                    ? 'bg-emerald-50/70 border-emerald-200'
+                    : 'bg-white border-stone-200'
+                }`}
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs font-extrabold text-stone-900">
+                      {formatDateBR(rec.date)}
+                    </span>
+                    <span className="text-xs font-bold text-stone-700">
+                      • {formatCurrencyBRL(lessonAmt)}
+                    </span>
+                    {rec.contentPending && (
+                      <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                        Conteúdo pendente
+                      </span>
+                    )}
+                  </div>
+                  {lessonPaid ? (
+                    <p className="text-[11px] font-semibold text-emerald-700">
+                      Pago em {formatDateBR(rec.paidAt || rec.date)}
+                      {rec.paymentMethod ? ` • ${rec.paymentMethod}` : ''}
+                      {rec.paymentNote ? ` (${rec.paymentNote})` : ''}
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-stone-500">
+                      {rec.date < getTodayLocalISO()
+                        ? 'Aguardando baixa (atrasada)'
+                        : 'Aguardando baixa'}
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditingLessonTarget({
+                      studentId: item.student.id,
+                      lessonId: rec.id,
+                    })
+                  }
+                  className={`min-h-[34px] rounded-xl px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1 border shrink-0 cursor-pointer ${
+                    lessonPaid
+                      ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
+                      : 'bg-stone-900 text-white border-stone-900 hover:bg-stone-800'
+                  }`}
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{lessonPaid ? 'Pago ✓' : 'Dar baixa'}</span>
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+
+  const renderSemesterMonthsGrid = (item: ResolvedStudentBilling) => {
+    const todayISO = getTodayLocalISO();
+    const isIndividual = item.plan === 'Aula Individual';
+    return (
+      <div className="space-y-1 pt-2 border-t border-stone-100">
+        <div className="flex items-center justify-between text-[10px] font-semibold text-stone-400">
+          <span>Meses do semestre ({semesterInfo.shortLabel})</span>
+          <span>
+            {isIndividual
+              ? 'Toque no mês para ver aulas'
+              : 'Toque para editar/dar OK'}
+          </span>
+        </div>
+        <div className="grid grid-cols-6 gap-1">
+          {semesterInfo.months.map((mKey) => {
+            let paid = false;
+            let overdue = false;
+            let muted = false;
+
+            if (isIndividual) {
+              const lessonsInM = (item.student.history || []).filter((r) =>
+                r.date.startsWith(`${mKey}-`),
+              );
+              if (lessonsInM.length === 0) {
+                muted = true;
+              } else {
+                paid = lessonsInM.every((r) => r.paymentStatus === 'paid');
+                overdue = lessonsInM.some(
+                  (r) => r.paymentStatus !== 'paid' && r.date < todayISO,
+                );
+              }
+            } else {
+              const rec = item.student.paymentRecords?.[mKey];
+              paid = rec?.status === 'paid';
+              muted =
+                !paid &&
+                Boolean(item.student.startedMonth && mKey < item.student.startedMonth);
+              overdue =
+                !paid && !muted && isPaymentOverdue(mKey, item.dueDay, false);
+            }
+            const isSelected = mKey === monthKey;
+
+            return (
+              <button
+                key={mKey}
+                type="button"
+                onClick={() => {
+                  if (isIndividual) {
+                    setMonthKey(mKey);
+                  } else {
+                    setEditingRecordTarget({
+                      studentId: item.student.id,
+                      monthKey: mKey,
+                    });
+                  }
+                }}
+                aria-label={
+                  isIndividual
+                    ? `Ver aulas de ${item.student.name} em ${formatMonthLabelBR(mKey)}`
+                    : `Editar pagamento de ${item.student.name} em ${formatMonthLabelBR(mKey)}`
+                }
+                className={`min-h-[34px] rounded-xl text-[11px] font-bold border transition cursor-pointer flex items-center justify-center gap-0.5 ${
+                  paid
+                    ? 'bg-emerald-100 text-emerald-900 border-emerald-300 hover:bg-emerald-200/80'
+                    : overdue
+                      ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                      : muted
+                        ? 'bg-stone-50/50 text-stone-400 border-stone-200/60 hover:bg-stone-100'
+                        : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-amber-50'
+                } ${isSelected ? 'ring-2 ring-amber-500/80 ring-offset-1' : ''}`}
+              >
+                <span>{formatShortMonthPT(mKey)}</span>
+                {paid ? <span>✓</span> : overdue ? <span>!</span> : null}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  const toggleStudentPaid = (item: ResolvedStudentBilling) => {
+    setEditingRecordTarget({
+      studentId: item.student.id,
+      monthKey,
+    });
+  };
+
+  const toggleFamilyPaid = (group: BillingGroup) => {
+    const configuredMembers = group.members.filter((m) => m.hasBilling);
+    if (configuredMembers.length === 0) return;
+    setEditingFamilyGroup(group);
   };
 
   const handleApplyCalculatorDiscount = (
@@ -621,7 +951,11 @@ export function PaymentsTab({
   const buildFamilyReminder = (group: BillingGroup) => {
     const monthLabel = formatMonthLabelBR(monthKey);
     const names = group.members.map((m) => m.student.name).join(' e ');
-    const total = group.members.reduce((acc, m) => acc + m.finalAmount, 0);
+    const total = group.members.reduce(
+      (acc, m) =>
+        acc + (m.plan === 'Aula Individual' ? m.monthExpectedAmount : m.finalAmount),
+      0,
+    );
     const minDueDay = Math.min(...group.members.map((m) => m.dueDay));
     const greeting = group.hasExplicitGuardian ? group.guardianLabel : 'pessoal';
     return `Olá, ${greeting}! Tudo bem? Passando para lembrar do pagamento das aulas de música (${names}) referente a ${monthLabel}, no valor total de ${formatCurrencyBRL(total)}, com vencimento dia ${minDueDay}. Obrigado!`;
@@ -633,6 +967,16 @@ export function PaymentsTab({
     const subject = item.guardianName
       ? `das aulas de ${item.student.name}`
       : 'das suas aulas de música';
+    if (item.plan === 'Aula Individual') {
+      const unpaidLessons = item.monthLessons.filter(
+        (rec) => rec.paymentStatus !== 'paid',
+      );
+      if (unpaidLessons.length > 0) {
+        const dates = unpaidLessons.map((rec) => formatDateBR(rec.date)).join(', ');
+        return `Olá, ${greeting}! Tudo bem? Passando para lembrar do pagamento ${subject} (aulas individuais dos dias ${dates}), no valor total de ${formatCurrencyBRL(item.monthPendingAmount)}. Obrigado!`;
+      }
+      return `Olá, ${greeting}! Tudo bem? Passando para lembrar do pagamento ${subject} (${formatCurrencyBRL(item.finalAmount)} por aula) referente a ${monthLabel}. Obrigado!`;
+    }
     return `Olá, ${greeting}! Tudo bem? Passando para lembrar do pagamento ${subject} (${item.plan}) referente a ${monthLabel}, no valor de ${formatCurrencyBRL(item.finalAmount)}, com vencimento dia ${item.dueDay}. Obrigado!`;
   };
 
@@ -918,8 +1262,21 @@ export function PaymentsTab({
           {groupedEntries.map((group) => {
             if (group.members.length >= 2) {
               const allPaid = group.members.every((m) => m.isPaid);
-              const totalBase = group.members.reduce((acc, m) => acc + m.baseAmount, 0);
-              const totalFinal = group.members.reduce((acc, m) => acc + m.finalAmount, 0);
+              const totalBase = group.members.reduce(
+                (acc, m) =>
+                  acc + (m.plan === 'Aula Individual' ? m.monthExpectedAmount : m.baseAmount),
+                0,
+              );
+              const totalFinal = group.members.reduce(
+                (acc, m) =>
+                  acc +
+                  (m.plan === 'Aula Individual'
+                    ? m.monthExpectedAmount
+                    : m.isPaid
+                      ? m.effectivePaidAmount
+                      : m.finalAmount),
+                0,
+              );
               const totalSavings = Math.max(0, totalBase - totalFinal);
               const relations = Array.from(
                 new Set(
@@ -1002,6 +1359,7 @@ export function PaymentsTab({
                   <div className="divide-y divide-stone-100">
                     {group.members.map((item) => {
                       const pkgBadge = formatPackageBadge(item);
+                      const isIndividual = item.plan === 'Aula Individual';
                       return (
                         <div key={item.student.id} className="p-4 space-y-2.5">
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1038,12 +1396,20 @@ export function PaymentsTab({
                                 <span className="font-bold text-amber-800 bg-amber-50 border border-amber-200/80 rounded-md px-1.5 py-0.5 text-[11px]">
                                   {formatCurrencyBRL(item.pricePerLesson)}/aula
                                 </span>
-                                <span>•</span>
-                                <span>Vence dia {item.dueDay}</span>
+                                {!isIndividual && (
+                                  <>
+                                    <span>•</span>
+                                    <span>Vence dia {item.dueDay}</span>
+                                  </>
+                                )}
                                 <span>•</span>
                                 <span className="font-bold text-stone-800">
                                   {formatCurrencyBRL(
-                                    item.isPaid ? item.effectivePaidAmount : item.finalAmount,
+                                    isIndividual
+                                      ? item.monthExpectedAmount
+                                      : item.isPaid
+                                        ? item.effectivePaidAmount
+                                        : item.finalAmount,
                                   )}
                                 </span>
                                 {item.installments > 1 && (
@@ -1056,13 +1422,13 @@ export function PaymentsTab({
                                     -{item.discountPercent}%
                                   </span>
                                 )}
-                                {item.isPaid && item.paidAt && (
+                                {!isIndividual && item.isPaid && item.paidAt && (
                                   <span className="text-[11px] text-emerald-700 font-semibold">
                                     Pago em {formatDateBR(item.paidAt)}
                                     {item.paymentMethod ? ` • ${item.paymentMethod}` : ''}
                                   </span>
                                 )}
-                                {item.isPaid && item.note && (
+                                {!isIndividual && item.isPaid && item.note && (
                                   <span className="text-[11px] text-stone-500 italic">
                                     ({item.note})
                                   </span>
@@ -1071,32 +1437,36 @@ export function PaymentsTab({
                             </div>
 
                             <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => toggleStudentPaid(item)}
-                                className={`min-h-[34px] rounded-xl px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1 border cursor-pointer ${
-                                  item.isPaid
-                                    ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
-                                    : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
-                                }`}
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>{item.isPaid ? 'Pago' : 'Pendente'}</span>
-                              </button>
+                              {!isIndividual && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleStudentPaid(item)}
+                                    className={`min-h-[34px] rounded-xl px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1 border cursor-pointer ${
+                                      item.isPaid
+                                        ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                        : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-50'
+                                    }`}
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    <span>{item.isPaid ? 'Pago' : 'Pendente'}</span>
+                                  </button>
 
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setEditingRecordTarget({
-                                    studentId: item.student.id,
-                                    monthKey,
-                                  })
-                                }
-                                aria-label={`Editar pagamento de ${item.student.name} em ${formatMonthLabelBR(monthKey)}`}
-                                className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-emerald-700 flex items-center justify-center cursor-pointer"
-                              >
-                                <CalendarCheck className="w-4 h-4" />
-                              </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditingRecordTarget({
+                                        studentId: item.student.id,
+                                        monthKey,
+                                      })
+                                    }
+                                    aria-label={`Editar pagamento de ${item.student.name} em ${formatMonthLabelBR(monthKey)}`}
+                                    className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-emerald-700 flex items-center justify-center cursor-pointer"
+                                  >
+                                    <CalendarCheck className="w-4 h-4" />
+                                  </button>
+                                </>
+                              )}
 
                               <button
                                 type="button"
@@ -1118,6 +1488,7 @@ export function PaymentsTab({
                             </div>
                           </div>
 
+                          {isIndividual && renderIndividualLessonsList(item)}
                           {item.hasBilling && renderSemesterMonthsGrid(item)}
                         </div>
                       );
@@ -1175,6 +1546,11 @@ export function PaymentsTab({
             }
 
             const pkgBadge = formatPackageBadge(item);
+            const isIndividual = item.plan === 'Aula Individual';
+            const paidIndividualCount = isIndividual
+              ? item.monthLessons.filter((rec) => rec.paymentStatus === 'paid').length
+              : 0;
+
             return (
               <div
                 key={group.key}
@@ -1226,8 +1602,12 @@ export function PaymentsTab({
                       <span className="font-bold text-amber-800 bg-amber-50 border border-amber-200/80 rounded-md px-1.5 py-0.5 text-[11px]">
                         {formatCurrencyBRL(item.pricePerLesson)}/aula
                       </span>
-                      <span>•</span>
-                      <span>Vence dia {item.dueDay}</span>
+                      {!isIndividual && (
+                        <>
+                          <span>•</span>
+                          <span>Vence dia {item.dueDay}</span>
+                        </>
+                      )}
                       {item.guardianName && (
                         <>
                           <span>•</span>
@@ -1242,7 +1622,7 @@ export function PaymentsTab({
                           </span>
                         </>
                       )}
-                      {item.isPaid && item.paidAt && (
+                      {!isIndividual && item.isPaid && item.paidAt && (
                         <>
                           <span>•</span>
                           <span className="text-emerald-700 font-semibold">
@@ -1251,7 +1631,7 @@ export function PaymentsTab({
                           </span>
                         </>
                       )}
-                      {item.isPaid && item.note && (
+                      {!isIndividual && item.isPaid && item.note && (
                         <span className="text-[11px] text-stone-500 italic">
                           ({item.note})
                         </span>
@@ -1260,54 +1640,75 @@ export function PaymentsTab({
                   </div>
 
                   <div className="text-right shrink-0">
-                    {item.discountPercent > 0 && !item.isPaid && (
+                    {!isIndividual && item.discountPercent > 0 && !item.isPaid && (
                       <p className="text-[11px] text-stone-400 line-through">
                         {formatCurrencyBRL(item.baseAmount)}
                       </p>
                     )}
                     <p className="text-base font-extrabold text-stone-900">
                       {formatCurrencyBRL(
-                        item.isPaid ? item.effectivePaidAmount : item.finalAmount,
+                        isIndividual
+                          ? item.monthExpectedAmount
+                          : item.isPaid
+                            ? item.effectivePaidAmount
+                            : item.finalAmount,
                       )}
                     </p>
-                    {item.discountPercent > 0 && (
-                      <span className="inline-flex items-center rounded-md bg-emerald-100 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
-                        -{item.discountPercent}% desc.
+                    {isIndividual ? (
+                      <span className="text-[10px] font-semibold text-stone-500">
+                        {item.monthLessons.length}{' '}
+                        {item.monthLessons.length === 1 ? 'aula no mês' : 'aulas no mês'}
                       </span>
+                    ) : (
+                      item.discountPercent > 0 && (
+                        <span className="inline-flex items-center rounded-md bg-emerald-100 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                          -{item.discountPercent}% desc.
+                        </span>
+                      )
                     )}
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-100">
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => toggleStudentPaid(item)}
-                      className={`min-h-[38px] rounded-xl px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 border transition cursor-pointer ${
-                        item.isPaid
-                          ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
-                          : 'bg-stone-900 text-white border-stone-900 hover:bg-stone-800'
-                      }`}
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>{item.isPaid ? 'Pago' : 'Marcar pago'}</span>
-                    </button>
+                {isIndividual && renderIndividualLessonsList(item)}
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEditingRecordTarget({
-                          studentId: item.student.id,
-                          monthKey,
-                        })
-                      }
-                      aria-label={`Editar pagamento de ${item.student.name} em ${formatMonthLabelBR(monthKey)}`}
-                      className="min-h-[38px] rounded-xl border border-stone-200 bg-white hover:bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-700 inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <CalendarCheck className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Editar</span>
-                    </button>
-                  </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-100">
+                  {isIndividual ? (
+                    <span className="text-xs font-bold text-stone-600">
+                      {item.monthLessons.length === 0
+                        ? 'Sem aulas no mês'
+                        : `${paidIndividualCount}/${item.monthLessons.length} aula(s) paga(s)`}
+                    </span>
+                  ) : (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleStudentPaid(item)}
+                        className={`min-h-[38px] rounded-xl px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 border transition cursor-pointer ${
+                          item.isPaid
+                            ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
+                            : 'bg-stone-900 text-white border-stone-900 hover:bg-stone-800'
+                        }`}
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>{item.isPaid ? 'Pago' : 'Marcar pago'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingRecordTarget({
+                            studentId: item.student.id,
+                            monthKey,
+                          })
+                        }
+                        aria-label={`Editar pagamento de ${item.student.name} em ${formatMonthLabelBR(monthKey)}`}
+                        className="min-h-[38px] rounded-xl border border-stone-200 bg-white hover:bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-700 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <CalendarCheck className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Editar</span>
+                      </button>
+                    </div>
+                  )}
 
                   <div className="flex items-center gap-1.5">
                     <button
@@ -1405,6 +1806,56 @@ export function PaymentsTab({
           onCopyReceipt={(text) => {
             void copyReminder(text);
           }}
+        />
+      )}
+
+      {editingLessonTarget && editingLessonResolved && editingLessonRecord && (
+        <PaymentRecordModal
+          isOpen
+          student={editingLessonResolved.student}
+          monthKey={editingLessonRecord.date.slice(0, 7)}
+          expectedAmount={editingLessonResolved.finalAmount}
+          isCashSemesterPackage={false}
+          semesterMonths={getSemesterInfo(editingLessonRecord.date.slice(0, 7)).months}
+          semesterLabel={getSemesterInfo(editingLessonRecord.date.slice(0, 7)).shortLabel}
+          initialStatus={editingLessonRecord.paymentStatus}
+          initialPaidAt={editingLessonRecord.paidAt}
+          initialAmountPaid={editingLessonRecord.amountPaid}
+          initialPaymentMethod={editingLessonRecord.paymentMethod}
+          initialNote={editingLessonRecord.paymentNote}
+          customTitle="Baixa de aula individual"
+          customSubtitle={`Aula dada em ${formatDateBR(editingLessonRecord.date)}`}
+          customPeriodLabel={`Aula de ${formatDateBR(editingLessonRecord.date)}`}
+          hideSemesterCashOption
+          onClose={() => setEditingLessonTarget(null)}
+          onSave={handleSaveLessonPayment}
+          onCopyReceipt={(text) => {
+            void copyReminder(text);
+          }}
+        />
+      )}
+
+      {editingFamilyGroup && (
+        <FamilyPaymentModal
+          isOpen
+          familyLabel={editingFamilyGroup.guardianLabel}
+          memberCount={editingFamilyGroup.members.filter((m) => m.hasBilling).length}
+          monthKey={monthKey}
+          totalAmount={editingFamilyGroup.members
+            .filter((m) => m.hasBilling)
+            .reduce(
+              (acc, m) =>
+                acc +
+                (m.plan === 'Aula Individual'
+                  ? m.monthExpectedAmount
+                  : m.finalAmount),
+              0,
+            )}
+          allCurrentlyPaid={editingFamilyGroup.members
+            .filter((m) => m.hasBilling)
+            .every((m) => m.isPaid)}
+          onClose={() => setEditingFamilyGroup(null)}
+          onConfirm={handleConfirmFamilyPayment}
         />
       )}
     </div>

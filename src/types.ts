@@ -9,7 +9,12 @@ export type DayOfWeek =
   | 'Sábado'
   | 'Domingo';
 
-export type ActiveTab = 'alunos' | 'musicas' | 'calendario' | 'pagamento';
+export type ActiveTab =
+  | 'alunos'
+  | 'planejamento'
+  | 'musicas'
+  | 'calendario'
+  | 'pagamento';
 
 export type SongPerformance = 'Em desenvolvimento' | 'Satisfatória' | 'Excelente';
 
@@ -94,6 +99,12 @@ export interface LessonRecord {
   nextLessonSongIds: string[];
   nextLessonToLearn: string[];
   nextLessonNotes: string;
+  contentPending?: boolean;
+  paymentStatus?: 'paid' | 'pending';
+  paidAt?: string; // YYYY-MM-DD
+  amountPaid?: number;
+  paymentMethod?: PaymentMethod;
+  paymentNote?: string;
 }
 
 export interface Student {

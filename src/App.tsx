@@ -37,6 +37,7 @@ import { FirebaseConfigModal } from './components/FirebaseConfigModal';
 import { AccountModal } from './components/AccountModal';
 import { Layout } from './components/Layout';
 import { StudentsTab } from './components/StudentsTab';
+import { PlanningTab } from './components/PlanningTab';
 import { StudentDetailView } from './components/StudentDetailView';
 import { StudentFormModal, type StudentFormValues } from './components/StudentFormModal';
 import { SongsTab } from './components/SongsTab';
@@ -261,6 +262,18 @@ export function App() {
   const selectedStudent = useMemo(
     () => appData.students.find((s) => s.id === selectedStudentId) || null,
     [appData.students, selectedStudentId],
+  );
+
+  const planningCount = useMemo(
+    () =>
+      appData.students.filter(
+        (s) =>
+          !s.nextLessonNothingNew &&
+          (s.nextLessonToLearn.length > 0 ||
+            s.nextLessonSongIds.length > 0 ||
+            s.nextLessonNotes.trim().length > 0),
+      ).length,
+    [appData.students],
   );
 
   const handleGoogleLogin = async () => {
@@ -765,6 +778,7 @@ export function App() {
             }
           }}
           studentCount={appData.students.length}
+          planningCount={planningCount}
           songCount={appData.songs.length}
           user={user}
           syncStatus={syncStatus}
@@ -798,6 +812,16 @@ export function App() {
               }}
               onSelectStudent={(id) => setSelectedStudentId(id)}
               onLoadSamples={handleLoadSamples}
+            />
+          ) : activeTab === 'planejamento' ? (
+            <PlanningTab
+              students={appData.students}
+              songs={appData.songs}
+              onSelectStudent={(id) => {
+                setSelectedStudentId(id);
+                setActiveTab('alunos');
+              }}
+              onNotify={notify}
             />
           ) : activeTab === 'musicas' ? (
             <SongsTab

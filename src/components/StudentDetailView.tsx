@@ -5,6 +5,7 @@ import {
   Ban,
   BookOpen,
   Calendar,
+  CalendarCheck,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react';
 import type {
   GuitarRole,
+  LessonRecord,
   Song,
   SongPerformance,
   Student,
@@ -30,6 +32,7 @@ import type {
 } from '../types';
 import {
   GUITAR_ROLES,
+  createId,
   formatChordCountLabel,
   formatDateBR,
   formatSongLabel,
@@ -79,6 +82,7 @@ export function StudentDetailView({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [completingEntryId, setCompletingEntryId] = useState<string | null>(null);
+  const [lessonDate, setLessonDate] = useState<string>(() => getTodayLocalISO());
 
   useEffect(() => {
     setIsEditingContent(false);
@@ -89,6 +93,7 @@ export function StudentDetailView({
     setNextSongInput('');
     setFutureSongInput('');
     setCompletingEntryId(null);
+    setLessonDate(getTodayLocalISO());
   }, [student.id]);
 
   const primaryStyles = getInstrumentStyles(
@@ -134,6 +139,73 @@ export function StudentDetailView({
   const timeWithTeacher = formatTimeWithTeacher(student.startedMonth);
   const isFutureEmpty =
     futureSongsFromLibrary.length === 0 && (student.futureSongsCustom || []).length === 0;
+
+  const existingRecordForDate = useMemo(
+    () => student.history.find((rec) => rec.date === lessonDate) || null,
+    [student.history, lessonDate],
+  );
+  const pendingContentCount = useMemo(
+    () => student.history.filter((rec) => rec.contentPending).length,
+    [student.history],
+  );
+
+  const handleRecordLesson = (contentPending: boolean) => {
+    const targetDate = lessonDate || getTodayLocalISO();
+    const activeSongIds = activeProgress.map((entry) => entry.songId);
+    const existing = student.history.find((rec) => rec.date === targetDate);
+
+    const baseRecord: LessonRecord = {
+      id: existing?.id || createId('lesson'),
+      date: targetDate,
+      songIds: contentPending ? existing?.songIds || activeSongIds : activeSongIds,
+      notes: contentPending ? existing?.notes || '' : student.lessonNotes,
+      nextLessonSongIds: [...student.nextLessonSongIds],
+      nextLessonToLearn: [...student.nextLessonToLearn],
+      nextLessonNotes: student.nextLessonNotes,
+      paymentStatus: existing?.paymentStatus || 'pending',
+    };
+    if (contentPending) {
+      baseRecord.contentPending = true;
+    }
+    if (existing?.paidAt) baseRecord.paidAt = existing.paidAt;
+    if (typeof existing?.amountPaid === 'number') {
+      baseRecord.amountPaid = existing.amountPaid;
+    }
+    if (existing?.paymentMethod) baseRecord.paymentMethod = existing.paymentMethod;
+    if (existing?.paymentNote) baseRecord.paymentNote = existing.paymentNote;
+
+    const nextHistory = existing
+      ? student.history.map((rec) => (rec.id === existing.id ? baseRecord : rec))
+      : [baseRecord, ...student.history];
+    nextHistory.sort((a, b) => b.date.localeCompare(a.date));
+
+    onUpdateStudent(
+      {
+        ...student,
+        history: nextHistory,
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+    onNotify(
+      contentPending
+        ? `Aula de ${formatDateBR(targetDate)} marcada como dada (conteúdo pendente)!`
+        : `Aula de ${formatDateBR(targetDate)} validada!`,
+    );
+  };
+
+  const handleDeleteLessonRecord = (recordId: string) => {
+    const nextHistory = student.history.filter((rec) => rec.id !== recordId);
+    onUpdateStudent(
+      {
+        ...student,
+        history: nextHistory,
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+    onNotify('Registro de aula removido.');
+  };
 
   const completingEntry = useMemo(
     () => student.songProgress.find((entry) => entry.id === completingEntryId) || null,
@@ -489,6 +561,118 @@ export function StudentDetailView({
         <ChevronRight className="w-5 h-5 text-stone-400 shrink-0" />
       </button>
 
+      {/* Registrar aula dada / Validar aula */}
+      <section className="bg-white rounded-3xl border border-stone-200/80 p-4 shadow-2xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+              <CalendarCheck className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2 className="text-sm font-bold text-stone-900">Registrar aula dada</h2>
+                {pendingContentCount > 0 && (
+                  <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                    {pendingContentCount} sem conteúdo
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-stone-500">
+                {student.history.length} {student.history.length === 1 ? 'aula registrada' : 'aulas registradas'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <input
+              type="date"
+              aria-label="Data da aula"
+              value={lessonDate}
+              max={getTodayLocalISO()}
+              onChange={(e) => setLessonDate(e.target.value)}
+              className="min-h-[36px] rounded-xl border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-semibold text-stone-800 focus:outline-none focus:ring-2 focus:ring-amber-500"
+            />
+            {lessonDate !== getTodayLocalISO() && (
+              <button
+                type="button"
+                onClick={() => setLessonDate(getTodayLocalISO())}
+                className="min-h-[36px] rounded-xl bg-amber-100 hover:bg-amber-200 px-2.5 py-1 text-[11px] font-bold text-amber-900 cursor-pointer"
+              >
+                Hoje
+              </button>
+            )}
+          </div>
+        </div>
+
+        {existingRecordForDate ? (
+          <div className="rounded-2xl bg-emerald-50/80 border border-emerald-200 p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  Aula dada registrada em {formatDateBR(lessonDate)}
+                </span>
+                {existingRecordForDate.contentPending && (
+                  <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                    Conteúdo pendente
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {existingRecordForDate.contentPending && (
+                <button
+                  type="button"
+                  onClick={() => setIsEditingContent(true)}
+                  className="min-h-[36px] rounded-xl bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 text-xs font-bold cursor-pointer"
+                >
+                  Colocar conteúdo agora
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleRecordLesson(false)}
+                className="min-h-[36px] rounded-xl bg-white border border-emerald-300 hover:bg-emerald-100/70 text-emerald-900 px-3 py-1.5 text-xs font-semibold cursor-pointer"
+              >
+                Atualizar conteúdo
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteLessonRecord(existingRecordForDate.id)}
+                className="min-h-[36px] rounded-xl bg-white border border-stone-200 hover:bg-rose-50 hover:border-rose-200 text-stone-600 hover:text-rose-700 px-3 py-1.5 text-xs font-semibold cursor-pointer"
+              >
+                Desfazer
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <p className="text-[11px] text-stone-500">
+              Ainda não registrada em <strong>{formatDateBR(lessonDate)}</strong> — só conta como aula dada ao validar abaixo.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleRecordLesson(false)}
+                className="min-h-[42px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 py-2 inline-flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>Validar aula (com conteúdo)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleRecordLesson(true)}
+                className="min-h-[42px] rounded-2xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-bold px-3.5 py-2 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>Aula dada (conteúdo depois)</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </section>
+
       {/* Conteúdo da aula */}
       <section className="bg-white rounded-3xl border border-stone-200/80 p-4 sm:p-5 shadow-2xs space-y-3.5">
         <div className="flex items-center justify-between gap-2">
@@ -678,13 +862,29 @@ export function StudentDetailView({
                 className="w-full rounded-2xl border border-stone-200 bg-stone-50 focus:bg-white px-3.5 py-2.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
               />
             </div>
-            <button
-              type="button"
-              onClick={() => setIsEditingContent(false)}
-              className="w-full min-h-[42px] rounded-2xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold cursor-pointer"
-            >
-              Concluir edição
-            </button>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  handleRecordLesson(false);
+                  setIsEditingContent(false);
+                }}
+                className="flex-1 min-h-[42px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 px-4 cursor-pointer"
+              >
+                <CalendarCheck className="w-4 h-4" />
+                <span>
+                  Salvar e validar aula (
+                  {lessonDate === getTodayLocalISO() ? 'hoje' : formatDateBR(lessonDate)})
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsEditingContent(false)}
+                className="min-h-[42px] rounded-2xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold px-4 cursor-pointer"
+              >
+                Apenas fechar
+              </button>
+            </div>
           </div>
         ) : (
           <div className="rounded-2xl bg-stone-50/80 border border-stone-200/60 px-3.5 py-2.5">
@@ -1344,7 +1544,7 @@ export function StudentDetailView({
         </section>
       )}
 
-      {/* Histórico legado de aulas (se existir) */}
+      {/* Histórico de aulas */}
       {student.history.length > 0 && (
         <section className="bg-white rounded-3xl border border-stone-200/80 shadow-2xs overflow-hidden">
           <button
@@ -1352,11 +1552,16 @@ export function StudentDetailView({
             onClick={() => setHistoryOpen((prev) => !prev)}
             className="w-full px-5 py-4 flex items-center justify-between text-left hover:bg-stone-50/60 transition cursor-pointer"
           >
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <History className="w-5 h-5 text-amber-600" />
               <span className="font-bold text-sm text-stone-900">
                 Histórico de aulas ({student.history.length})
               </span>
+              {pendingContentCount > 0 && (
+                <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                  {pendingContentCount} conteúdo pendente
+                </span>
+              )}
             </div>
             {historyOpen ? (
               <ChevronUp className="w-5 h-5 text-stone-400" />
@@ -1375,11 +1580,57 @@ export function StudentDetailView({
                 return (
                   <div
                     key={record.id}
-                    className="rounded-2xl bg-stone-50 border border-stone-200/70 p-3.5 space-y-1.5"
+                    className="rounded-2xl bg-stone-50 border border-stone-200/70 p-3.5 space-y-2"
                   >
-                    <p className="text-xs font-extrabold text-amber-700">
-                      {formatDateBR(record.date)}
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="text-xs font-extrabold text-amber-700">
+                          {formatDateBR(record.date)}
+                        </p>
+                        {record.contentPending && (
+                          <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                            Conteúdo pendente
+                          </span>
+                        )}
+                        {student.billing?.plan === 'Aula Individual' && (
+                          <span
+                            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                              record.paymentStatus === 'paid'
+                                ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                                : 'bg-rose-50 text-rose-700 border-rose-200'
+                            }`}
+                          >
+                            {record.paymentStatus === 'paid'
+                              ? `Pago${record.paidAt ? ` em ${formatDateBR(record.paidAt)}` : ''}`
+                              : 'Pagamento pendente'}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        {record.contentPending && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLessonDate(record.date);
+                              setIsEditingContent(true);
+                            }}
+                            className="px-2.5 py-1 rounded-xl bg-amber-100 hover:bg-amber-200 text-[11px] font-bold text-amber-900 cursor-pointer"
+                          >
+                            Colocar conteúdo
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteLessonRecord(record.id)}
+                          aria-label={`Excluir registro de ${formatDateBR(record.date)}`}
+                          className="w-7 h-7 rounded-full hover:bg-rose-100 text-stone-400 hover:text-rose-600 flex items-center justify-center cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
                     {recordSongs.length > 0 && (
                       <p className="text-xs text-stone-700">
                         <strong>Músicas:</strong>{' '}
