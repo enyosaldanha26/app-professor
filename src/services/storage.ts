@@ -190,6 +190,9 @@ function normalizeHistoryRecord(raw: Partial<LessonRecord>): LessonRecord {
     nextLessonToLearn: Array.isArray(raw.nextLessonToLearn) ? raw.nextLessonToLearn.map(String) : [],
     nextLessonNotes: String(raw.nextLessonNotes || ''),
   };
+  if (raw.attendance === 'present' || raw.attendance === 'missed') {
+    entry.attendance = raw.attendance;
+  }
   if (raw.contentPending === true) {
     entry.contentPending = true;
   }

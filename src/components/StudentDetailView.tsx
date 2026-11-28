@@ -145,7 +145,18 @@ export function StudentDetailView({
     [student.history, lessonDate],
   );
   const pendingContentCount = useMemo(
-    () => student.history.filter((rec) => rec.contentPending).length,
+    () =>
+      student.history.filter(
+        (rec) => rec.attendance !== 'missed' && rec.contentPending,
+      ).length,
+    [student.history],
+  );
+  const givenLessonsCount = useMemo(
+    () => student.history.filter((rec) => rec.attendance !== 'missed').length,
+    [student.history],
+  );
+  const missedLessonsCount = useMemo(
+    () => student.history.filter((rec) => rec.attendance === 'missed').length,
     [student.history],
   );
 
@@ -157,6 +168,7 @@ export function StudentDetailView({
     const baseRecord: LessonRecord = {
       id: existing?.id || createId('lesson'),
       date: targetDate,
+      attendance: 'present',
       songIds: contentPending ? existing?.songIds || activeSongIds : activeSongIds,
       notes: contentPending ? existing?.notes || '' : student.lessonNotes,
       nextLessonSongIds: [...student.nextLessonSongIds],
@@ -192,6 +204,35 @@ export function StudentDetailView({
         ? `Aula de ${formatDateBR(targetDate)} marcada como dada (conteúdo pendente)!`
         : `Aula de ${formatDateBR(targetDate)} validada!`,
     );
+  };
+
+  const handleMarkMissedLesson = () => {
+    const targetDate = lessonDate || getTodayLocalISO();
+    const existing = student.history.find((rec) => rec.date === targetDate);
+    const missedRecord: LessonRecord = {
+      id: existing?.id || createId('lesson'),
+      date: targetDate,
+      attendance: 'missed',
+      songIds: [],
+      notes: '',
+      nextLessonSongIds: [],
+      nextLessonToLearn: [],
+      nextLessonNotes: '',
+    };
+    const nextHistory = existing
+      ? student.history.map((rec) => (rec.id === existing.id ? missedRecord : rec))
+      : [missedRecord, ...student.history];
+    nextHistory.sort((a, b) => b.date.localeCompare(a.date));
+
+    onUpdateStudent(
+      {
+        ...student,
+        history: nextHistory,
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+    onNotify(`Marcado que não fez aula em ${formatDateBR(targetDate)}.`);
   };
 
   const handleDeleteLessonRecord = (recordId: string) => {
@@ -578,7 +619,10 @@ export function StudentDetailView({
                 )}
               </div>
               <p className="text-[11px] text-stone-500">
-                {student.history.length} {student.history.length === 1 ? 'aula registrada' : 'aulas registradas'}
+                {givenLessonsCount} {givenLessonsCount === 1 ? 'aula dada' : 'aulas dadas'}
+                {missedLessonsCount > 0
+                  ? ` • ${missedLessonsCount} ${missedLessonsCount === 1 ? 'falta' : 'faltas'}`
+                  : ''}
               </p>
             </div>
           </div>
@@ -605,53 +649,80 @@ export function StudentDetailView({
         </div>
 
         {existingRecordForDate ? (
-          <div className="rounded-2xl bg-emerald-50/80 border border-emerald-200 p-3 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          existingRecordForDate.attendance === 'missed' ? (
+            <div className="rounded-2xl bg-rose-50/80 border border-rose-200 p-3 space-y-2.5">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  Aula dada registrada em {formatDateBR(lessonDate)}
+                <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-800">
+                  <Ban className="w-4 h-4 text-rose-600" />
+                  Não fez aula em {formatDateBR(lessonDate)}
                 </span>
-                {existingRecordForDate.contentPending && (
-                  <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                    Conteúdo pendente
-                  </span>
-                )}
               </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {existingRecordForDate.contentPending && (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setIsEditingContent(true)}
-                  className="min-h-[36px] rounded-xl bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 text-xs font-bold cursor-pointer"
+                  onClick={() => handleRecordLesson(true)}
+                  className="min-h-[36px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold cursor-pointer"
                 >
-                  Colocar conteúdo agora
+                  Marcar como feita
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => handleRecordLesson(false)}
-                className="min-h-[36px] rounded-xl bg-white border border-emerald-300 hover:bg-emerald-100/70 text-emerald-900 px-3 py-1.5 text-xs font-semibold cursor-pointer"
-              >
-                Atualizar conteúdo
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDeleteLessonRecord(existingRecordForDate.id)}
-                className="min-h-[36px] rounded-xl bg-white border border-stone-200 hover:bg-rose-50 hover:border-rose-200 text-stone-600 hover:text-rose-700 px-3 py-1.5 text-xs font-semibold cursor-pointer"
-              >
-                Desfazer
-              </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteLessonRecord(existingRecordForDate.id)}
+                  className="min-h-[36px] rounded-xl bg-white border border-stone-200 hover:bg-rose-100 text-stone-700 hover:text-rose-800 px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                >
+                  Desfazer
+                </button>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="rounded-2xl bg-emerald-50/80 border border-emerald-200 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    Aula dada registrada em {formatDateBR(lessonDate)}
+                  </span>
+                  {existingRecordForDate.contentPending && (
+                    <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                      Conteúdo pendente
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {existingRecordForDate.contentPending && (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingContent(true)}
+                    className="min-h-[36px] rounded-xl bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 text-xs font-bold cursor-pointer"
+                  >
+                    Colocar conteúdo agora
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleRecordLesson(false)}
+                  className="min-h-[36px] rounded-xl bg-white border border-emerald-300 hover:bg-emerald-100/70 text-emerald-900 px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                >
+                  Atualizar conteúdo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteLessonRecord(existingRecordForDate.id)}
+                  className="min-h-[36px] rounded-xl bg-white border border-stone-200 hover:bg-rose-50 hover:border-rose-200 text-stone-600 hover:text-rose-700 px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                >
+                  Desfazer
+                </button>
+              </div>
+            </div>
+          )
         ) : (
           <div className="space-y-2">
             <p className="text-[11px] text-stone-500">
               Ainda não registrada em <strong>{formatDateBR(lessonDate)}</strong> — só conta como aula dada ao validar abaixo.
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => handleRecordLesson(false)}
@@ -667,6 +738,14 @@ export function StudentDetailView({
               >
                 <Clock className="w-4 h-4 text-amber-700 shrink-0" />
                 <span>Aula dada (conteúdo depois)</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleMarkMissedLesson}
+                className="min-h-[42px] rounded-2xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-xs font-bold px-3.5 py-2 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Ban className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>Não fez aula</span>
               </button>
             </div>
           </div>
@@ -1587,28 +1666,36 @@ export function StudentDetailView({
                         <p className="text-xs font-extrabold text-amber-700">
                           {formatDateBR(record.date)}
                         </p>
-                        {record.contentPending && (
-                          <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                            Conteúdo pendente
+                        {record.attendance === 'missed' ? (
+                          <span className="inline-flex items-center rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-800">
+                            Não fez aula
                           </span>
-                        )}
-                        {student.billing?.plan === 'Aula Individual' && (
-                          <span
-                            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                              record.paymentStatus === 'paid'
-                                ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                                : 'bg-rose-50 text-rose-700 border-rose-200'
-                            }`}
-                          >
-                            {record.paymentStatus === 'paid'
-                              ? `Pago${record.paidAt ? ` em ${formatDateBR(record.paidAt)}` : ''}`
-                              : 'Pagamento pendente'}
-                          </span>
+                        ) : (
+                          <>
+                            {record.contentPending && (
+                              <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                                Conteúdo pendente
+                              </span>
+                            )}
+                            {student.billing?.plan === 'Aula Individual' && (
+                              <span
+                                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                                  record.paymentStatus === 'paid'
+                                    ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                                    : 'bg-rose-50 text-rose-700 border-rose-200'
+                                }`}
+                              >
+                                {record.paymentStatus === 'paid'
+                                  ? `Pago${record.paidAt ? ` em ${formatDateBR(record.paidAt)}` : ''}`
+                                  : 'Pagamento pendente'}
+                              </span>
+                            )}
+                          </>
                         )}
                       </div>
 
                       <div className="flex items-center gap-1.5">
-                        {record.contentPending && (
+                        {record.attendance !== 'missed' && record.contentPending && (
                           <button
                             type="button"
                             onClick={() => {

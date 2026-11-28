@@ -91,9 +91,12 @@ export interface StudentSongProgress {
   guitarRole?: GuitarRole;
 }
 
+export type LessonAttendance = 'present' | 'missed';
+
 export interface LessonRecord {
   id: string;
   date: string; // YYYY-MM-DD (horário local)
+  attendance?: LessonAttendance;
   songIds: string[];
   notes: string;
   nextLessonSongIds: string[];

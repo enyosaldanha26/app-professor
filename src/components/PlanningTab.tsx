@@ -58,7 +58,7 @@ export function PlanningTab({
       const notes = (student.nextLessonNotes || '').trim();
       const nothingNew = Boolean(student.nextLessonNothingNew);
       const hasContentPendingLesson = (student.history || []).some(
-        (rec) => rec.contentPending,
+        (rec) => rec.attendance !== 'missed' && rec.contentPending,
       );
       const hasItemsToBring =
         !nothingNew &&

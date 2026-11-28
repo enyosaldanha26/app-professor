@@ -847,6 +847,8 @@ export function App() {
                 setSelectedStudentId(id);
                 setActiveTab('alunos');
               }}
+              onUpdateStudent={handleUpdateStudent}
+              onNotify={notify}
             />
           ) : !isPaymentUnlocked ? (
             <PaymentPinGate

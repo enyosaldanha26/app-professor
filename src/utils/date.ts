@@ -218,17 +218,64 @@ export function formatDateBR(isoDate: string): string {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
+export function formatDayMonthBR(isoDate: string): string {
+  if (!isoDate) return '';
+  const parts = isoDate.split('-');
+  if (parts.length !== 3) return isoDate;
+  return `${parts[2]}/${parts[1]}`;
+}
+
+const WEEKDAY_MAP: Record<number, DayOfWeek> = {
+  0: 'Domingo',
+  1: 'Segunda-feira',
+  2: 'Terça-feira',
+  3: 'Quarta-feira',
+  4: 'Quinta-feira',
+  5: 'Sexta-feira',
+  6: 'Sábado',
+};
+
 export function getTodayWeekdayBR(): DayOfWeek {
-  const map: Record<number, DayOfWeek> = {
-    0: 'Domingo',
-    1: 'Segunda-feira',
-    2: 'Terça-feira',
-    3: 'Quarta-feira',
-    4: 'Quinta-feira',
-    5: 'Sexta-feira',
-    6: 'Sábado',
-  };
-  return map[new Date().getDay()] ?? 'Segunda-feira';
+  return WEEKDAY_MAP[new Date().getDay()] ?? 'Segunda-feira';
+}
+
+export function getWeekdayFromISODate(isoDate: string): DayOfWeek {
+  const parsed = parseLocalISODate(isoDate);
+  if (!parsed) return getTodayWeekdayBR();
+  return WEEKDAY_MAP[parsed.getDay()] ?? 'Segunda-feira';
+}
+
+export interface CalendarGridCell {
+  dateISO: string;
+  dayNumber: number;
+  inCurrentMonth: boolean;
+}
+
+export function getCalendarMonthGrid(monthKey: string): CalendarGridCell[] {
+  const [rawY, rawM] = monthKey.split('-').map(Number);
+  const valid = Boolean(rawY && rawM && rawM >= 1 && rawM <= 12);
+  const [y, m] = valid
+    ? [rawY, rawM]
+    : getCurrentMonthKey().split('-').map(Number);
+
+  const firstOfMonth = new Date(y, m - 1, 1);
+  const startDow = firstOfMonth.getDay(); // 0 = Domingo .. 6 = Sábado
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const totalCells = Math.ceil((startDow + daysInMonth) / 7) * 7;
+
+  const cells: CalendarGridCell[] = [];
+  for (let i = 0; i < totalCells; i += 1) {
+    const d = new Date(y, m - 1, 1 - startDow + i);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    cells.push({
+      dateISO: `${yyyy}-${mm}-${dd}`,
+      dayNumber: d.getDate(),
+      inCurrentMonth: d.getFullYear() === y && d.getMonth() === m - 1,
+    });
+  }
+  return cells;
 }
 
 export function formatTimeBR(time: string): string {

@@ -5,13 +5,17 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Copy,
   Edit3,
   KeyRound,
   Lock,
   Settings2,
+  SlidersHorizontal,
+  User,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -159,6 +163,12 @@ export function PaymentsTab({
   const [monthKey, setMonthKey] = useState<string>(() => getCurrentMonthKey());
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [planFilter, setPlanFilter] = useState<PlanFilter>('all');
+  const [showPlanFilter, setShowPlanFilter] = useState(false);
+  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+
+  const toggleExpanded = (key: string) => {
+    setExpandedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const [isDefaultsOpen, setIsDefaultsOpen] = useState(false);
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
@@ -249,7 +259,10 @@ export function PaymentsTab({
         const isIndividualPlan = hasBilling && plan === 'Aula Individual';
         const monthLessons = isIndividualPlan
           ? (student.history || [])
-              .filter((rec) => rec.date.startsWith(`${monthKey}-`))
+              .filter(
+                (rec) =>
+                  rec.attendance !== 'missed' && rec.date.startsWith(`${monthKey}-`),
+              )
               .sort((a, b) => a.date.localeCompare(b.date))
           : [];
 
@@ -390,8 +403,9 @@ export function PaymentsTab({
         if (!item.hasBilling) continue;
 
         if (item.plan === 'Aula Individual') {
-          const lessonsInMonth = (item.student.history || []).filter((rec) =>
-            rec.date.startsWith(`${mKey}-`),
+          const lessonsInMonth = (item.student.history || []).filter(
+            (rec) =>
+              rec.attendance !== 'missed' && rec.date.startsWith(`${mKey}-`),
           );
           for (const rec of lessonsInMonth) {
             eligible += 1;
@@ -638,6 +652,9 @@ export function PaymentsTab({
         nextLessonNotes: rec.nextLessonNotes,
         paymentStatus: record.status,
       };
+      if (rec.attendance) {
+        updated.attendance = rec.attendance;
+      }
       if (rec.contentPending) {
         updated.contentPending = true;
       }
@@ -695,8 +712,8 @@ export function PaymentsTab({
     for (const m of configuredMembers) {
       if (m.plan === 'Aula Individual') {
         individualMemberCount += 1;
-        const lessons = (m.student.history || []).filter((r) =>
-          r.date.startsWith(`${targetMonthKey}-`),
+        const lessons = (m.student.history || []).filter(
+          (r) => r.attendance !== 'missed' && r.date.startsWith(`${targetMonthKey}-`),
         );
         if (lessons.length > 0) {
           applicableCount += 1;
@@ -812,8 +829,8 @@ export function PaymentsTab({
     );
 
     const individualExpectedTotal = individualMembers.reduce((acc, m) => {
-      const count = (m.student.history || []).filter((r) =>
-        r.date.startsWith(`${targetMonthKey}-`),
+      const count = (m.student.history || []).filter(
+        (r) => r.attendance !== 'missed' && r.date.startsWith(`${targetMonthKey}-`),
       ).length;
       return acc + count * m.finalAmount;
     }, 0);
@@ -837,7 +854,9 @@ export function PaymentsTab({
     const updated = configuredMembers.map((item) => {
       if (item.plan === 'Aula Individual') {
         const nextHistory = (item.student.history || []).map((rec) => {
-          if (!rec.date.startsWith(`${targetMonthKey}-`)) return rec;
+          if (rec.attendance === 'missed' || !rec.date.startsWith(`${targetMonthKey}-`)) {
+            return rec;
+          }
           const baseRec: LessonRecord = {
             id: rec.id,
             date: rec.date,
@@ -848,6 +867,7 @@ export function PaymentsTab({
             nextLessonNotes: rec.nextLessonNotes,
             paymentStatus: targetStatus,
           };
+          if (rec.attendance) baseRec.attendance = rec.attendance;
           if (rec.contentPending) baseRec.contentPending = true;
           if (targetStatus === 'paid') {
             baseRec.paidAt = paidAt;
@@ -1041,8 +1061,8 @@ export function PaymentsTab({
             let muted = false;
 
             if (isIndividual) {
-              const lessonsInM = (item.student.history || []).filter((r) =>
-                r.date.startsWith(`${mKey}-`),
+              const lessonsInM = (item.student.history || []).filter(
+                (r) => r.attendance !== 'missed' && r.date.startsWith(`${mKey}-`),
               );
               if (lessonsInM.length === 0) {
                 muted = true;
@@ -1262,75 +1282,79 @@ export function PaymentsTab({
   };
 
   return (
-    <div className="space-y-4">
-      {/* Cabeçalho */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-stone-900">Pagamento</h1>
-          <p className="text-sm text-stone-500">
-            Planos, famílias, descontos e vencimentos
-          </p>
-        </div>
+    <div className="space-y-3.5">
+      {/* Cabeçalho Clean */}
+      <div className="space-y-0.5">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-stone-900">
+            Pagamento
+          </h1>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setIsDefaultsOpen(true)}
-            className="min-h-[40px] rounded-2xl border border-stone-200 bg-white hover:bg-stone-50 px-3 py-2 text-xs font-semibold text-stone-700 inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
-          >
-            <Settings2 className="w-4 h-4 text-amber-600" />
-            <span>Valores padrão</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setCalculatorStudentId(null)}
-            className="min-h-[40px] rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
-          >
-            <Calculator className="w-4 h-4" />
-            <span>Calculadora</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIsPinModalOpen(true)}
-            aria-label={paymentPin ? 'Alterar senha do Pagamento' : 'Criar senha do Pagamento'}
-            className="min-h-[40px] rounded-2xl border border-stone-200 bg-white hover:bg-stone-50 px-3 py-2 text-xs font-semibold text-stone-700 inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
-          >
-            <KeyRound className="w-4 h-4 text-stone-600" />
-            <span>{paymentPin ? 'Alterar senha' : 'Criar senha'}</span>
-          </button>
-
-          {paymentPin && (
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={onLockPayments}
-              aria-label="Bloquear aba de Pagamento"
-              className="min-h-[40px] rounded-2xl border border-stone-200 bg-stone-900 hover:bg-stone-800 text-white px-3 py-2 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+              onClick={() => setIsDefaultsOpen(true)}
+              aria-label="Valores padrão"
+              className="min-h-[36px] rounded-xl border border-stone-200 bg-white hover:bg-stone-50 px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold text-stone-700 inline-flex items-center gap-1 shadow-2xs cursor-pointer"
             >
-              <Lock className="w-3.5 h-3.5 text-amber-400" />
-              <span>Bloquear</span>
+              <Settings2 className="w-3.5 h-3.5 text-amber-600" />
+              <span>Padrão</span>
             </button>
-          )}
+
+            <button
+              type="button"
+              onClick={() => setCalculatorStudentId(null)}
+              aria-label="Calculadora"
+              className="min-h-[36px] rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1 shadow-xs cursor-pointer"
+            >
+              <Calculator className="w-3.5 h-3.5" />
+              <span>Calc</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsPinModalOpen(true)}
+              aria-label={paymentPin ? 'Alterar senha do Pagamento' : 'Criar senha do Pagamento'}
+              title={paymentPin ? 'Alterar senha' : 'Criar senha'}
+              className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-600 flex items-center justify-center shadow-2xs cursor-pointer"
+            >
+              <KeyRound className="w-4 h-4" />
+            </button>
+
+            {paymentPin && (
+              <button
+                type="button"
+                onClick={onLockPayments}
+                aria-label="Bloquear aba de Pagamento"
+                title="Bloquear"
+                className="w-9 h-9 rounded-xl bg-stone-900 hover:bg-stone-800 text-amber-400 flex items-center justify-center shadow-2xs cursor-pointer"
+              >
+                <Lock className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
+        <p className="text-xs text-stone-500">
+          Toque no aluno ou família para abrir completo
+        </p>
       </div>
 
       {/* Seletor de Semestre (Fev–Jul / Ago–Jan) + Meses + Resumo Financeiro */}
-      <div className="bg-white rounded-3xl border border-stone-200/80 p-4 space-y-3.5 shadow-2xs">
+      <div className="bg-white rounded-3xl border border-stone-200/80 p-3.5 sm:p-4 space-y-3 shadow-2xs">
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setMonthKey(semesterInfo.prevSemesterMonthKey)}
             aria-label="Semestre anterior"
-            className="w-10 h-10 rounded-2xl border border-stone-200 hover:bg-stone-50 flex items-center justify-center text-stone-700 shrink-0 cursor-pointer"
+            className="w-9 h-9 rounded-2xl border border-stone-200 hover:bg-stone-50 flex items-center justify-center text-stone-700 shrink-0 cursor-pointer"
           >
-            <ChevronLeft className="w-5 h-5" />
+            <ChevronLeft className="w-4 h-4" />
           </button>
 
           <div className="text-center min-w-0">
             <div className="inline-flex items-center gap-1.5 justify-center">
-              <Calendar className="w-4 h-4 text-amber-600 shrink-0" />
-              <span className="text-sm sm:text-base font-extrabold text-stone-900">
+              <Calendar className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span className="text-sm font-extrabold text-stone-900">
                 {semesterInfo.shortLabel}
               </span>
             </div>
@@ -1354,9 +1378,9 @@ export function PaymentsTab({
             type="button"
             onClick={() => setMonthKey(semesterInfo.nextSemesterMonthKey)}
             aria-label="Próximo semestre"
-            className="w-10 h-10 rounded-2xl border border-stone-200 hover:bg-stone-50 flex items-center justify-center text-stone-700 shrink-0 cursor-pointer"
+            className="w-9 h-9 rounded-2xl border border-stone-200 hover:bg-stone-50 flex items-center justify-center text-stone-700 shrink-0 cursor-pointer"
           >
-            <ChevronRight className="w-5 h-5" />
+            <ChevronRight className="w-4 h-4" />
           </button>
         </div>
 
@@ -1378,7 +1402,7 @@ export function PaymentsTab({
                 type="button"
                 aria-pressed={selected}
                 onClick={() => setMonthKey(ind.monthKey)}
-                className={`min-h-[38px] rounded-2xl text-xs font-bold border transition flex items-center justify-center gap-1 cursor-pointer ${
+                className={`min-h-[36px] rounded-xl text-xs font-bold border transition flex items-center justify-center gap-1 cursor-pointer ${
                   selected
                     ? 'bg-stone-900 text-white border-stone-900 shadow-2xs'
                     : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
@@ -1391,120 +1415,129 @@ export function PaymentsTab({
           })}
         </div>
 
-        <div className="grid grid-cols-3 gap-2 sm:gap-3">
-          <div className="rounded-2xl bg-stone-50 border border-stone-200/70 p-2.5 sm:p-3">
-            <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+        <div className="grid grid-cols-3 gap-2">
+          <div className="rounded-2xl bg-stone-50 border border-stone-200/70 p-2.5">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-stone-500">
               Previsto
             </p>
-            <p className="text-xs sm:text-lg font-extrabold text-stone-900 mt-0.5 whitespace-nowrap">
+            <p className="text-xs sm:text-base font-extrabold text-stone-900 mt-0.5 whitespace-nowrap">
               {formatCurrencyBRL(summary.totalExpected)}
             </p>
           </div>
 
-          <div className="rounded-2xl bg-emerald-50 border border-emerald-200/80 p-2.5 sm:p-3">
-            <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-emerald-700">
+          <div className="rounded-2xl bg-emerald-50 border border-emerald-200/80 p-2.5">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700">
               Recebido
             </p>
-            <p className="text-xs sm:text-lg font-extrabold text-emerald-800 mt-0.5 whitespace-nowrap">
+            <p className="text-xs sm:text-base font-extrabold text-emerald-800 mt-0.5 whitespace-nowrap">
               {formatCurrencyBRL(summary.totalReceived)}
             </p>
           </div>
 
-          <div className="rounded-2xl bg-amber-50 border border-amber-200/80 p-2.5 sm:p-3">
-            <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-amber-800">
+          <div className="rounded-2xl bg-amber-50 border border-amber-200/80 p-2.5">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-800">
               A receber
             </p>
-            <p className="text-xs sm:text-lg font-extrabold text-amber-900 mt-0.5 whitespace-nowrap">
+            <p className="text-xs sm:text-base font-extrabold text-amber-900 mt-0.5 whitespace-nowrap">
               {formatCurrencyBRL(summary.totalPending)}
             </p>
           </div>
         </div>
 
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs text-stone-500">
-            <span>Progresso de recebimento ({summary.percent}%)</span>
+        <div className="space-y-1">
+          <div className="h-1.5 rounded-full bg-stone-100 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-emerald-500 transition-all"
+              style={{ width: `${summary.percent}%` }}
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-stone-500">
+            <span>
+              {summary.percent}% recebido
+              {semesterSummary.totalSlots > 0 &&
+                ` • Semestre: ${formatCurrencyBRL(semesterSummary.semesterReceived)} (${semesterSummary.paidSlots}/${semesterSummary.totalSlots})`}
+            </span>
             {summary.overdueCount > 0 && (
               <span className="font-bold text-rose-600">
                 {summary.overdueCount} vencido(s)
               </span>
             )}
           </div>
-          <div className="h-2 rounded-full bg-stone-100 overflow-hidden">
-            <div
-              className="h-full rounded-full bg-emerald-500 transition-all"
-              style={{ width: `${summary.percent}%` }}
-            />
-          </div>
-          {semesterSummary.totalSlots > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-1 pt-1 text-[11px] text-stone-500">
-              <span>
-                Recebido no semestre ({semesterInfo.shortLabel}):{' '}
-                <strong className="text-stone-800">
-                  {formatCurrencyBRL(semesterSummary.semesterReceived)}
-                </strong>
-              </span>
-              <span className="font-semibold text-emerald-700">
-                {semesterSummary.paidSlots}/{semesterSummary.totalSlots} OK
-              </span>
-            </div>
-          )}
         </div>
       </div>
 
-      {/* Filtros de Status e Plano */}
+      {/* Filtros compactos (status em 1 linha + Planos recolhível) */}
       {students.length > 0 && (
-        <div className="bg-white rounded-3xl border border-stone-200/80 p-3.5 space-y-2 shadow-2xs">
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {(
-              [
-                ['all', 'Todos'],
-                ['pending', 'Pendentes'],
-                ['overdue', 'Atrasados'],
-                ['paid', 'Pagos'],
-              ] as Array<[StatusFilter, string]>
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setStatusFilter(key)}
-                className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
-                  statusFilter === key
-                    ? 'bg-stone-900 text-white border-stone-900'
-                    : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+        <div className="bg-white rounded-3xl border border-stone-200/80 px-2 py-2.5 sm:p-3 space-y-2 shadow-2xs">
+          <div className="flex items-center justify-between gap-1">
+            <div className="min-w-0 flex-1 flex items-center gap-1 overflow-x-auto no-scrollbar">
+              {(
+                [
+                  ['all', 'Todos'],
+                  ['pending', 'Pendentes'],
+                  ['overdue', 'Atrasados'],
+                  ['paid', 'Pagos'],
+                ] as Array<[StatusFilter, string]>
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setStatusFilter(key)}
+                  className={`min-h-[30px] px-1.5 sm:px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-semibold border shrink-0 transition cursor-pointer ${
+                    statusFilter === key
+                      ? 'bg-stone-900 text-white border-stone-900'
+                      : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             <button
               type="button"
-              onClick={() => setPlanFilter('all')}
-              className={`min-h-[32px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
-                planFilter === 'all'
-                  ? 'bg-amber-600 text-white border-amber-600'
-                  : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50'
+              aria-expanded={showPlanFilter}
+              onClick={() => setShowPlanFilter((prev) => !prev)}
+              className={`min-h-[30px] px-2 sm:px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-semibold border shrink-0 inline-flex items-center gap-1 transition cursor-pointer ${
+                showPlanFilter || planFilter !== 'all'
+                  ? 'bg-amber-100 text-amber-900 border-amber-300'
+                  : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
               }`}
             >
-              Todos planos
+              <SlidersHorizontal className="w-3 h-3" />
+              <span>{planFilter === 'all' ? 'Planos' : getShortPlanLabel(planFilter)}</span>
             </button>
-            {PAYMENT_PLANS.map((plan) => (
+          </div>
+
+          {showPlanFilter && (
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t border-stone-100">
               <button
-                key={plan}
                 type="button"
-                onClick={() => setPlanFilter(plan)}
-                className={`min-h-[32px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
-                  planFilter === plan
+                onClick={() => setPlanFilter('all')}
+                className={`min-h-[30px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
+                  planFilter === 'all'
                     ? 'bg-amber-600 text-white border-amber-600'
                     : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50'
                 }`}
               >
-                {plan}
+                Todos planos
               </button>
-            ))}
-          </div>
+              {PAYMENT_PLANS.map((plan) => (
+                <button
+                  key={plan}
+                  type="button"
+                  onClick={() => setPlanFilter(plan)}
+                  className={`min-h-[30px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition cursor-pointer ${
+                    planFilter === plan
+                      ? 'bg-amber-600 text-white border-amber-600'
+                      : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50'
+                  }`}
+                >
+                  {plan}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -1539,8 +1572,10 @@ export function PaymentsTab({
           </button>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-2.5">
           {groupedEntries.map((group) => {
+            const isExpanded = Boolean(expandedKeys[group.key]);
+
             if (group.members.length >= 2) {
               const familySnap = getFamilyMonthSnapshot(group, monthKey);
               const configuredMembers = group.members.filter((m) => m.hasBilling);
@@ -1586,6 +1621,9 @@ export function PaymentsTab({
                     .filter((r) => r !== 'Individual'),
                 ),
               );
+              const firstNamesSummary = group.members
+                .map((m) => m.student.name.split(' ')[0])
+                .join(', ');
 
               return (
                 <section
@@ -1598,242 +1636,276 @@ export function PaymentsTab({
                         : 'bg-white border-stone-200/90'
                   }`}
                 >
-                  {/* Cabeçalho da Família (informações gerais + meses do semestre) */}
-                  <div className="p-4 bg-stone-50/90 border-b border-stone-200/70 space-y-3">
-                    <div className="flex items-start justify-between gap-2.5">
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-100 border border-amber-200 rounded-full px-2.5 py-0.5">
-                            <Users className="w-3.5 h-3.5" />
-                            {group.hasExplicitGuardian ? 'Responsável' : 'Família'}
-                          </span>
-                          {relations.map((rel) => (
-                            <span
-                              key={rel}
-                              className="inline-flex items-center rounded-full bg-indigo-100 border border-indigo-200 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800"
-                            >
-                              {rel}
-                            </span>
-                          ))}
-                          {familySnap.anyOverdue && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[11px] font-bold text-rose-700">
-                              <AlertCircle className="w-3 h-3" />
-                              Atrasado
-                            </span>
-                          )}
-                        </div>
-
-                        <h3 className="text-base font-extrabold text-stone-900">
+                  {/* Linha resumida clicável da Família (visual clean) */}
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() => toggleExpanded(group.key)}
+                    className={`w-full px-4 py-3.5 flex items-center justify-between gap-2.5 text-left transition cursor-pointer ${
+                      isExpanded ? 'bg-stone-50/90' : 'hover:bg-stone-50/60'
+                    }`}
+                  >
+                    <span className="min-w-0 space-y-0.5 block">
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <Users className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span className="font-extrabold text-sm sm:text-base text-stone-900 truncate">
                           {group.guardianLabel}
-                        </h3>
-
-                        {configuredMembers.length > 0 && (
-                          <p className="text-xs text-stone-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                            {familySnap.minDueDay !== null && (
-                              <span>Vence dia {familySnap.minDueDay}</span>
-                            )}
-                            {familySnap.allPaid ? (
-                              <>
-                                {familySnap.minDueDay !== null && <span>•</span>}
-                                <span className="font-semibold text-emerald-700">
-                                  {familySnap.latestPaidAt
-                                    ? `Pago em ${formatDateBR(familySnap.latestPaidAt)}`
-                                    : 'Pago'}
-                                  {familySnap.latestPaymentMethod
-                                    ? ` • ${familySnap.latestPaymentMethod}`
-                                    : ''}
-                                  {familySnap.latestNote ? ` (${familySnap.latestNote})` : ''}
-                                </span>
-                              </>
-                            ) : familySnap.anyPaid ? (
-                              <>
-                                {familySnap.minDueDay !== null && <span>•</span>}
-                                <span className="font-semibold text-amber-700">
-                                  {familySnap.paidCount}/{familySnap.applicableCount} pago(s)
-                                </span>
-                              </>
-                            ) : !familySnap.anyOverdue ? (
-                              <>
-                                {familySnap.minDueDay !== null && <span>•</span>}
-                                <span>Pendente</span>
-                              </>
-                            ) : null}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="text-right shrink-0">
-                        {!familySnap.allPaid && totalSavings > 0 && (
-                          <p className="text-[11px] text-stone-400 line-through">
-                            {formatCurrencyBRL(totalBase)}
-                          </p>
-                        )}
-                        <p className="text-base font-extrabold text-stone-900 whitespace-nowrap">
-                          {commonInstallments &&
-                          commonInstallments > 1 &&
-                          !familySnap.allPaid
-                            ? `${commonInstallments}x de ${formatCurrencyBRL(displayedMonthTotal)}`
-                            : formatCurrencyBRL(displayedMonthTotal)}
-                        </p>
-                        {commonInstallments && commonInstallments > 1 ? (
-                          <p className="text-[11px] font-medium text-stone-500 whitespace-nowrap">
-                            {familySnap.allPaid ? `${commonInstallments}x • ` : ''}
-                            Total {formatCurrencyBRL(familyPackageTotal)}
-                          </p>
-                        ) : (
-                          familyPackageTotal > displayedMonthTotal && (
-                            <p className="text-[11px] font-medium text-stone-500 whitespace-nowrap">
-                              Total {formatCurrencyBRL(familyPackageTotal)}
-                            </p>
-                          )
-                        )}
-                        {totalSavings > 0 && (
-                          <p className="text-[11px] font-semibold text-emerald-700 whitespace-nowrap">
-                            Economia: {formatCurrencyBRL(totalSavings)}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => toggleFamilyPaid(group)}
-                        className={`min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
-                          familySnap.allPaid
-                            ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                            : 'bg-stone-900 text-white hover:bg-stone-800'
-                        }`}
-                      >
-                        <Check className="w-3.5 h-3.5" strokeWidth={2.8} />
-                        <span>
-                          {familySnap.allPaid ? 'Família paga' : 'Marcar família paga'}
                         </span>
-                      </button>
+                        {relations[0] && (
+                          <span className="inline-flex items-center rounded-full bg-indigo-50 border border-indigo-200/80 px-2 py-0.5 text-[10px] font-bold text-indigo-800 shrink-0">
+                            {relations[0]}
+                          </span>
+                        )}
+                      </span>
+                      <span className="block text-xs text-stone-500 truncate">
+                        {firstNamesSummary}
+                        {configuredMembers.length > 0 && familySnap.minDueDay !== null
+                          ? ` • Vence dia ${familySnap.minDueDay}`
+                          : ''}
+                      </span>
+                    </span>
 
-                      <button
-                        type="button"
-                        onClick={() => void copyReminder(buildFamilyReminder(group))}
-                        className="min-h-[36px] rounded-xl bg-white border border-stone-200 hover:bg-stone-100 px-3 py-1.5 text-xs font-semibold text-stone-700 inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Copy className="w-3.5 h-3.5 text-amber-600" />
-                        <span>Copiar lembrete</span>
-                      </button>
-                    </div>
+                    <span className="flex items-center gap-2 shrink-0">
+                      <span className="text-right block">
+                        <span className="block text-sm sm:text-base font-extrabold text-stone-900 whitespace-nowrap">
+                          {formatCurrencyBRL(displayedMonthTotal)}
+                        </span>
+                        {configuredMembers.length === 0 ? (
+                          <span className="inline-flex items-center rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                            Configurar
+                          </span>
+                        ) : familySnap.allPaid ? (
+                          <span className="inline-flex items-center rounded-full bg-emerald-100 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                            ✓ Pago
+                          </span>
+                        ) : familySnap.anyOverdue ? (
+                          <span className="inline-flex items-center rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                            ! Atrasado
+                          </span>
+                        ) : familySnap.anyPaid ? (
+                          <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                            {familySnap.paidCount}/{familySnap.applicableCount} pago(s)
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center rounded-full bg-stone-100 border border-stone-200 px-2 py-0.5 text-[10px] font-semibold text-stone-600">
+                            Pendente
+                          </span>
+                        )}
+                      </span>
+                      {isExpanded ? (
+                        <ChevronUp className="w-4 h-4 text-stone-400" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-stone-400" />
+                      )}
+                    </span>
+                  </button>
 
-                    {configuredMembers.length > 0 && renderFamilySemesterMonthsGrid(group)}
-                  </div>
-
-                  {/* Membros da Família (visual enxuto: nome, tempo, dividido, total e valor/aula) */}
-                  <div className="divide-y divide-stone-100">
-                    {group.members.map((item) => {
-                      const isIndividual = item.plan === 'Aula Individual';
-                      return (
-                        <div key={item.student.id} className="px-4 py-3 space-y-2.5">
-                          <div className="flex items-start justify-between gap-2.5">
-                            <div className="min-w-0 space-y-1.5">
-                              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() => onSelectStudent(item.student.id)}
-                                  className="font-bold text-sm text-stone-900 hover:text-amber-700 text-left cursor-pointer"
+                  {isExpanded && (
+                    <div className="border-t border-stone-200/70">
+                      {/* Cabeçalho completo da Família (somente quando aberto) */}
+                      <div className="px-4 py-3 bg-stone-50/70 border-b border-stone-200/70 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-100 border border-amber-200 rounded-full px-2 py-0.5">
+                                <Users className="w-3 h-3" />
+                                {group.hasExplicitGuardian ? 'Responsável' : 'Família'}
+                              </span>
+                              {relations.map((rel) => (
+                                <span
+                                  key={rel}
+                                  className="inline-flex items-center rounded-full bg-indigo-100 border border-indigo-200 px-2 py-0.5 text-[11px] font-bold text-indigo-800"
                                 >
-                                  {item.student.name}
-                                </button>
-                                <span className="text-xs text-stone-500">
-                                  {item.student.durationMinutes} min
-                                  {item.hasBilling &&
-                                    ` • ${getShortPlanLabel(item.plan)}`}
-                                  {item.hasBilling &&
-                                    !isIndividual &&
-                                    item.packageLessons
-                                    ? ` • ${item.packageLessons} aulas`
-                                    : ''}
+                                  {rel}
                                 </span>
-                                {item.hasBilling && item.discountPercent > 0 && (
-                                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-1.5 py-0.5">
-                                    -{item.discountPercent}%
-                                  </span>
-                                )}
-                              </div>
-
-                              {item.hasBilling ? (
-                                <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                                  <span className="font-bold text-amber-800 bg-amber-50 border border-amber-200/80 rounded-lg px-2 py-0.5 text-[11px]">
-                                    {formatCurrencyBRL(item.pricePerLesson)}/aula
-                                  </span>
-
-                                  {!isIndividual && item.installments > 1 ? (
-                                    <>
-                                      <span className="font-bold text-indigo-800 bg-indigo-50 border border-indigo-200/80 rounded-lg px-2 py-0.5 text-[11px]">
-                                        {item.installments}x de {formatCurrencyBRL(item.finalAmount)}
-                                      </span>
-                                      <span className="text-[11px] font-semibold text-stone-600">
-                                        Total {formatCurrencyBRL(item.packageFinalTotal)}
-                                      </span>
-                                    </>
-                                  ) : item.plan === 'Pacote Semestral' ? (
-                                    <span className="font-semibold text-stone-700 bg-stone-100 border border-stone-200 rounded-lg px-2 py-0.5 text-[11px]">
-                                      À vista: {formatCurrencyBRL(item.finalAmount)}
-                                    </span>
-                                  ) : item.plan === 'Pacote Mensal' ? (
-                                    <span className="font-semibold text-stone-700 bg-stone-100 border border-stone-200 rounded-lg px-2 py-0.5 text-[11px]">
-                                      Mensal: {formatCurrencyBRL(item.finalAmount)}
-                                    </span>
-                                  ) : (
-                                    <span className="text-[11px] font-medium text-stone-600">
-                                      {item.monthLessons.length}{' '}
-                                      {item.monthLessons.length === 1
-                                        ? 'aula no mês'
-                                        : 'aulas no mês'}
-                                    </span>
-                                  )}
-                                </div>
-                              ) : (
-                                <p className="text-xs font-medium text-amber-700">
-                                  Pacote ainda não configurado
-                                </p>
+                              ))}
+                              {familySnap.anyOverdue && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[11px] font-bold text-rose-700">
+                                  <AlertCircle className="w-3 h-3" />
+                                  Atrasado
+                                </span>
                               )}
                             </div>
 
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {!item.hasBilling ? (
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingBillingStudentId(item.student.id)}
-                                  className="min-h-[34px] rounded-xl bg-amber-600 hover:bg-amber-700 text-white px-3 py-1 text-xs font-semibold cursor-pointer"
-                                >
-                                  Configurar
-                                </button>
-                              ) : (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => setCalculatorStudentId(item.student.id)}
-                                    aria-label={`Calcular desconto para ${item.student.name}`}
-                                    className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-indigo-700 flex items-center justify-center cursor-pointer"
-                                  >
-                                    <Calculator className="w-4 h-4" />
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditingBillingStudentId(item.student.id)}
-                                    aria-label={`Editar cobrança de ${item.student.name}`}
-                                    className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-amber-700 flex items-center justify-center cursor-pointer"
-                                  >
-                                    <Edit3 className="w-4 h-4" />
-                                  </button>
-                                </>
-                              )}
-                            </div>
+                            {configuredMembers.length > 0 && familySnap.allPaid && (
+                              <p className="text-xs font-semibold text-emerald-700">
+                                {familySnap.latestPaidAt
+                                  ? `Pago em ${formatDateBR(familySnap.latestPaidAt)}`
+                                  : 'Pago'}
+                                {familySnap.latestPaymentMethod
+                                  ? ` • ${familySnap.latestPaymentMethod}`
+                                  : ''}
+                                {familySnap.latestNote ? ` (${familySnap.latestNote})` : ''}
+                              </p>
+                            )}
                           </div>
 
-                          {isIndividual && renderIndividualLessonsList(item)}
+                          <div className="text-right shrink-0">
+                            {commonInstallments && commonInstallments > 1 ? (
+                              <p className="text-xs font-bold text-stone-700">
+                                {commonInstallments}x de{' '}
+                                {formatCurrencyBRL(displayedMonthTotal)} • Total{' '}
+                                {formatCurrencyBRL(familyPackageTotal)}
+                              </p>
+                            ) : (
+                              familyPackageTotal > displayedMonthTotal && (
+                                <p className="text-xs font-bold text-stone-700">
+                                  Total {formatCurrencyBRL(familyPackageTotal)}
+                                </p>
+                              )
+                            )}
+                            {totalSavings > 0 && (
+                              <p className="text-[11px] font-semibold text-emerald-700">
+                                Economia: {formatCurrencyBRL(totalSavings)}
+                              </p>
+                            )}
+                          </div>
                         </div>
-                      );
-                    })}
-                  </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => toggleFamilyPaid(group)}
+                            className={`min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                              familySnap.allPaid
+                                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                : 'bg-stone-900 text-white hover:bg-stone-800'
+                            }`}
+                          >
+                            <Check className="w-3.5 h-3.5" strokeWidth={2.8} />
+                            <span>
+                              {familySnap.allPaid ? 'Família paga' : 'Marcar família paga'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void copyReminder(buildFamilyReminder(group))}
+                            className="min-h-[36px] rounded-xl bg-white border border-stone-200 hover:bg-stone-100 px-3 py-1.5 text-xs font-semibold text-stone-700 inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5 text-amber-600" />
+                            <span>Copiar lembrete</span>
+                          </button>
+                        </div>
+
+                        {configuredMembers.length > 0 && renderFamilySemesterMonthsGrid(group)}
+                      </div>
+
+                      {/* Membros da Família */}
+                      <div className="divide-y divide-stone-100">
+                        {group.members.map((item) => {
+                          const isIndividual = item.plan === 'Aula Individual';
+                          return (
+                            <div key={item.student.id} className="px-4 py-3 space-y-2.5">
+                              <div className="flex items-start justify-between gap-2.5">
+                                <div className="min-w-0 space-y-1.5">
+                                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => onSelectStudent(item.student.id)}
+                                      className="font-bold text-sm text-stone-900 hover:text-amber-700 text-left cursor-pointer"
+                                    >
+                                      {item.student.name}
+                                    </button>
+                                    <span className="text-xs text-stone-500">
+                                      {item.student.durationMinutes} min
+                                      {item.hasBilling &&
+                                        ` • ${getShortPlanLabel(item.plan)}`}
+                                      {item.hasBilling &&
+                                        !isIndividual &&
+                                        item.packageLessons
+                                        ? ` • ${item.packageLessons} aulas`
+                                        : ''}
+                                    </span>
+                                    {item.hasBilling && item.discountPercent > 0 && (
+                                      <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-1.5 py-0.5">
+                                        -{item.discountPercent}%
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {item.hasBilling ? (
+                                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                      <span className="font-bold text-amber-800 bg-amber-50 border border-amber-200/80 rounded-lg px-2 py-0.5 text-[11px]">
+                                        {formatCurrencyBRL(item.pricePerLesson)}/aula
+                                      </span>
+
+                                      {!isIndividual && item.installments > 1 ? (
+                                        <>
+                                          <span className="font-bold text-indigo-800 bg-indigo-50 border border-indigo-200/80 rounded-lg px-2 py-0.5 text-[11px]">
+                                            {item.installments}x de{' '}
+                                            {formatCurrencyBRL(item.finalAmount)}
+                                          </span>
+                                          <span className="text-[11px] font-semibold text-stone-600">
+                                            Total {formatCurrencyBRL(item.packageFinalTotal)}
+                                          </span>
+                                        </>
+                                      ) : item.plan === 'Pacote Semestral' ? (
+                                        <span className="font-semibold text-stone-700 bg-stone-100 border border-stone-200 rounded-lg px-2 py-0.5 text-[11px]">
+                                          À vista: {formatCurrencyBRL(item.finalAmount)}
+                                        </span>
+                                      ) : item.plan === 'Pacote Mensal' ? (
+                                        <span className="font-semibold text-stone-700 bg-stone-100 border border-stone-200 rounded-lg px-2 py-0.5 text-[11px]">
+                                          Mensal: {formatCurrencyBRL(item.finalAmount)}
+                                        </span>
+                                      ) : (
+                                        <span className="text-[11px] font-medium text-stone-600">
+                                          {item.monthLessons.length}{' '}
+                                          {item.monthLessons.length === 1
+                                            ? 'aula no mês'
+                                            : 'aulas no mês'}
+                                        </span>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <p className="text-xs font-medium text-amber-700">
+                                      Pacote ainda não configurado
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {!item.hasBilling ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingBillingStudentId(item.student.id)}
+                                      className="min-h-[34px] rounded-xl bg-amber-600 hover:bg-amber-700 text-white px-3 py-1 text-xs font-semibold cursor-pointer"
+                                    >
+                                      Configurar
+                                    </button>
+                                  ) : (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => setCalculatorStudentId(item.student.id)}
+                                        aria-label={`Calcular desconto para ${item.student.name}`}
+                                        className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-indigo-700 flex items-center justify-center cursor-pointer"
+                                      >
+                                        <Calculator className="w-4 h-4" />
+                                      </button>
+
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditingBillingStudentId(item.student.id)
+                                        }
+                                        aria-label={`Editar cobrança de ${item.student.name}`}
+                                        className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-amber-700 flex items-center justify-center cursor-pointer"
+                                      >
+                                        <Edit3 className="w-4 h-4" />
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+
+                              {isIndividual && renderIndividualLessonsList(item)}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </section>
               );
             }
@@ -1843,44 +1915,63 @@ export function PaymentsTab({
               return (
                 <div
                   key={group.key}
-                  className="rounded-3xl border border-dashed border-stone-300 bg-white p-4 shadow-2xs flex flex-wrap items-center justify-between gap-3"
+                  className="rounded-3xl border border-dashed border-stone-300 bg-white overflow-hidden shadow-2xs"
                 >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onSelectStudent(item.student.id)}
-                        className="font-bold text-base text-stone-900 hover:text-amber-700 text-left cursor-pointer"
-                      >
-                        {item.student.name}
-                      </button>
-                      {item.student.billing?.plan && (
-                        <span
-                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${getPlanBadgeClass(item.student.billing.plan)}`}
-                        >
-                          {item.student.billing.plan}
-                        </span>
-                      )}
-                      <span className="inline-flex items-center rounded-full bg-stone-100 border border-stone-200 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
-                        {item.student.durationMinutes} min
-                      </span>
-                      <span className="inline-flex items-center rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
-                        Valores pendentes
-                      </span>
-                    </div>
-                    <p className="text-xs text-stone-500">
-                      Adicione o valor total do pacote e o número de aulas para calcular o valor por aula.
-                    </p>
-                  </div>
-
                   <button
                     type="button"
-                    onClick={() => setEditingBillingStudentId(item.student.id)}
-                    className="min-h-[40px] rounded-2xl bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs shrink-0 cursor-pointer"
+                    aria-expanded={isExpanded}
+                    onClick={() => toggleExpanded(group.key)}
+                    className="w-full px-4 py-3.5 flex items-center justify-between gap-2.5 text-left hover:bg-stone-50/60 transition cursor-pointer"
                   >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>Configurar pacote e valor</span>
+                    <span className="min-w-0 space-y-0.5 block">
+                      <span className="block font-bold text-sm sm:text-base text-stone-900 truncate">
+                        {item.student.name}
+                      </span>
+                      <span className="block text-xs text-stone-500 truncate">
+                        {item.student.durationMinutes} min
+                        {item.student.billing?.plan
+                          ? ` • ${getShortPlanLabel(item.student.billing.plan)}`
+                          : ''}
+                      </span>
+                    </span>
+
+                    <span className="flex items-center gap-2 shrink-0">
+                      <span className="inline-flex items-center rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
+                        Configurar valor
+                      </span>
+                      {isExpanded ? (
+                        <ChevronUp className="w-4 h-4 text-stone-400" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 text-stone-400" />
+                      )}
+                    </span>
                   </button>
+
+                  {isExpanded && (
+                    <div className="px-4 pb-4 pt-3 border-t border-stone-100 flex flex-wrap items-center justify-between gap-2.5">
+                      <p className="text-xs text-stone-500">
+                        Configure o pacote e o número de aulas para calcular o valor por aula.
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onSelectStudent(item.student.id)}
+                          className="min-h-[36px] rounded-xl border border-stone-200 bg-white hover:bg-stone-50 px-3 py-1.5 text-xs font-semibold text-stone-700 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <User className="w-3.5 h-3.5 text-stone-500" />
+                          <span>Ficha</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingBillingStudentId(item.student.id)}
+                          className="min-h-[36px] rounded-xl bg-amber-600 hover:bg-amber-700 text-white px-3.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>Configurar pacote e valor</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             }
@@ -1889,11 +1980,16 @@ export function PaymentsTab({
             const paidIndividualCount = isIndividual
               ? item.monthLessons.filter((rec) => rec.paymentStatus === 'paid').length
               : 0;
+            const summaryAmount = isIndividual
+              ? item.monthExpectedAmount
+              : item.isPaid
+                ? item.effectivePaidAmount
+                : item.finalAmount;
 
             return (
               <div
                 key={group.key}
-                className={`rounded-3xl border p-4 shadow-2xs space-y-3 ${
+                className={`rounded-3xl border overflow-hidden shadow-2xs ${
                   item.isPaid
                     ? 'bg-emerald-50/40 border-emerald-200'
                     : item.isOverdue
@@ -1901,168 +1997,201 @@ export function PaymentsTab({
                       : 'bg-white border-stone-200/80'
                 }`}
               >
-                <div className="flex items-start justify-between gap-2.5">
-                  <div className="min-w-0 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => onSelectStudent(item.student.id)}
-                        className="font-bold text-base text-stone-900 hover:text-amber-700 text-left cursor-pointer"
-                      >
-                        {item.student.name}
-                      </button>
-                      {item.familyRelation !== 'Individual' && (
-                        <span className="inline-flex items-center rounded-full bg-indigo-100 border border-indigo-200 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
-                          {item.familyRelation}
-                        </span>
-                      )}
-                      {item.isOverdue && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-700">
-                          <AlertCircle className="w-3 h-3" />
-                          Atrasado
-                        </span>
-                      )}
-                    </div>
-
-                    <p className="text-xs text-stone-500">
-                      {item.student.durationMinutes} min • {item.plan}
-                      {!isIndividual && item.packageLessons
-                        ? ` • ${item.packageLessons} aulas`
-                        : ''}
-                      {item.guardianName ? ` • Resp.: ${item.guardianName}` : ''}
-                    </p>
-
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="font-bold text-amber-800 bg-amber-50 border border-amber-200/80 rounded-lg px-2 py-0.5 text-[11px]">
-                        {formatCurrencyBRL(item.pricePerLesson)}/aula
-                      </span>
-                      {!isIndividual && item.installments > 1 ? (
-                        <>
-                          <span className="font-bold text-indigo-800 bg-indigo-50 border border-indigo-200/80 rounded-lg px-2 py-0.5 text-[11px]">
-                            {item.installments}x de {formatCurrencyBRL(item.finalAmount)}
-                          </span>
-                          <span className="text-[11px] font-medium text-stone-600">
-                            Total {formatCurrencyBRL(item.packageFinalTotal)}
-                          </span>
-                        </>
-                      ) : item.plan === 'Pacote Semestral' ? (
-                        <span className="font-semibold text-stone-700 bg-stone-100 border border-stone-200 rounded-lg px-2 py-0.5 text-[11px]">
-                          À vista
-                        </span>
-                      ) : null}
-                      {item.discountPercent > 0 && (
-                        <span className="inline-flex items-center rounded-lg bg-emerald-100 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                          -{item.discountPercent}%
-                        </span>
-                      )}
-                    </div>
-
-                    {!isIndividual && (
-                      <p className="text-xs text-stone-500 flex flex-wrap items-center gap-x-1.5">
-                        <span>Vence dia {item.dueDay}</span>
-                        {item.isPaid && item.paidAt && (
-                          <>
-                            <span>•</span>
-                            <span className="text-emerald-700 font-semibold">
-                              Pago em {formatDateBR(item.paidAt)}
-                              {item.paymentMethod ? ` • ${item.paymentMethod}` : ''}
-                            </span>
-                          </>
-                        )}
-                        {item.isPaid && item.note && (
-                          <span className="text-[11px] text-stone-500 italic">
-                            ({item.note})
-                          </span>
-                        )}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="text-right shrink-0">
-                    {!isIndividual && item.discountPercent > 0 && !item.isPaid && (
-                      <p className="text-[11px] text-stone-400 line-through">
-                        {formatCurrencyBRL(item.baseAmount)}
-                      </p>
-                    )}
-                    <p className="text-base font-extrabold text-stone-900 whitespace-nowrap">
-                      {formatCurrencyBRL(
-                        isIndividual
-                          ? item.monthExpectedAmount
-                          : item.isPaid
-                            ? item.effectivePaidAmount
-                            : item.finalAmount,
-                      )}
-                    </p>
-                    {isIndividual ? (
-                      <span className="text-[10px] font-semibold text-stone-500">
-                        {item.monthLessons.length}{' '}
-                        {item.monthLessons.length === 1 ? 'aula no mês' : 'aulas no mês'}
-                      </span>
-                    ) : (
-                      item.installments > 1 && (
-                        <span className="text-[10px] font-semibold text-stone-500">
-                          Parcela ({item.installments}x)
-                        </span>
-                      )
-                    )}
-                  </div>
-                </div>
-
-                {isIndividual && renderIndividualLessonsList(item)}
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-100">
-                  {isIndividual ? (
-                    <span className="text-xs font-bold text-stone-600">
-                      {item.monthLessons.length === 0
-                        ? 'Sem aulas no mês'
-                        : `${paidIndividualCount}/${item.monthLessons.length} aula(s) paga(s)`}
+                {/* Linha resumida clicável do aluno (visual clean) */}
+                <button
+                  type="button"
+                  aria-expanded={isExpanded}
+                  onClick={() => toggleExpanded(group.key)}
+                  className="w-full px-4 py-3.5 flex items-center justify-between gap-2.5 text-left hover:bg-stone-50/50 transition cursor-pointer"
+                >
+                  <span className="min-w-0 space-y-0.5 block">
+                    <span className="block font-bold text-sm sm:text-base text-stone-900 truncate">
+                      {item.student.name}
                     </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => toggleStudentPaid(item)}
-                      className={`min-h-[38px] rounded-xl px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 border transition cursor-pointer ${
-                        item.isPaid
-                          ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
-                          : 'bg-stone-900 text-white border-stone-900 hover:bg-stone-800'
-                      }`}
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>{item.isPaid ? 'Pago' : 'Marcar pago'}</span>
-                    </button>
-                  )}
+                    <span className="block text-xs text-stone-500 truncate">
+                      {item.student.durationMinutes} min • {getShortPlanLabel(item.plan)}
+                      {isIndividual
+                        ? ` • ${item.monthLessons.length} ${item.monthLessons.length === 1 ? 'aula no mês' : 'aulas no mês'}`
+                        : ` • Vence dia ${item.dueDay}`}
+                    </span>
+                  </span>
 
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void copyReminder(buildStudentReminder(item))}
-                      className="min-h-[38px] rounded-xl border border-stone-200 bg-white hover:bg-stone-50 px-3 py-1.5 text-xs font-semibold text-stone-700 inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Copy className="w-3.5 h-3.5 text-amber-600" />
-                      <span>Lembrete</span>
-                    </button>
+                  <span className="flex items-center gap-2 shrink-0">
+                    <span className="text-right block">
+                      <span className="block text-sm sm:text-base font-extrabold text-stone-900 whitespace-nowrap">
+                        {formatCurrencyBRL(summaryAmount)}
+                      </span>
+                      {isIndividual && item.monthLessons.length === 0 ? (
+                        <span className="inline-flex items-center rounded-full bg-stone-100 border border-stone-200 px-2 py-0.5 text-[10px] font-semibold text-stone-600">
+                          Sem aulas
+                        </span>
+                      ) : item.isPaid ? (
+                        <span className="inline-flex items-center rounded-full bg-emerald-100 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                          ✓ Pago
+                        </span>
+                      ) : item.isOverdue ? (
+                        <span className="inline-flex items-center rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                          ! Atrasado
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center rounded-full bg-stone-100 border border-stone-200 px-2 py-0.5 text-[10px] font-semibold text-stone-600">
+                          Pendente
+                        </span>
+                      )}
+                    </span>
+                    {isExpanded ? (
+                      <ChevronUp className="w-4 h-4 text-stone-400" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-stone-400" />
+                    )}
+                  </span>
+                </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setCalculatorStudentId(item.student.id)}
-                      aria-label={`Calculadora de desconto para ${item.student.name}`}
-                      className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-indigo-700 flex items-center justify-center cursor-pointer"
-                    >
-                      <Calculator className="w-4 h-4" />
-                    </button>
+                {/* Detalhes completos ao clicar no aluno */}
+                {isExpanded && (
+                  <div className="px-4 pb-4 pt-3 border-t border-stone-100 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${getPlanBadgeClass(item.plan)}`}
+                          >
+                            {item.plan}
+                          </span>
+                          {!isIndividual && item.packageLessons && (
+                            <span className="text-xs text-stone-500">
+                              {item.packageLessons} aulas
+                            </span>
+                          )}
+                          {item.familyRelation !== 'Individual' && (
+                            <span className="inline-flex items-center rounded-full bg-indigo-100 border border-indigo-200 px-2 py-0.5 text-[10px] font-bold text-indigo-800">
+                              {item.familyRelation}
+                            </span>
+                          )}
+                          {item.guardianName && (
+                            <span className="text-xs text-stone-500">
+                              Resp.: {item.guardianName}
+                            </span>
+                          )}
+                        </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setEditingBillingStudentId(item.student.id)}
-                      aria-label={`Editar cobrança de ${item.student.name}`}
-                      className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-amber-700 flex items-center justify-center cursor-pointer"
-                    >
-                      <Edit3 className="w-4 h-4" />
-                    </button>
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <span className="font-bold text-amber-800 bg-amber-50 border border-amber-200/80 rounded-lg px-2 py-0.5 text-[11px]">
+                            {formatCurrencyBRL(item.pricePerLesson)}/aula
+                          </span>
+                          {!isIndividual && item.installments > 1 ? (
+                            <>
+                              <span className="font-bold text-indigo-800 bg-indigo-50 border border-indigo-200/80 rounded-lg px-2 py-0.5 text-[11px]">
+                                {item.installments}x de {formatCurrencyBRL(item.finalAmount)}
+                              </span>
+                              <span className="text-[11px] font-medium text-stone-600">
+                                Total {formatCurrencyBRL(item.packageFinalTotal)}
+                              </span>
+                            </>
+                          ) : item.plan === 'Pacote Semestral' ? (
+                            <span className="font-semibold text-stone-700 bg-stone-100 border border-stone-200 rounded-lg px-2 py-0.5 text-[11px]">
+                              À vista
+                            </span>
+                          ) : null}
+                          {item.discountPercent > 0 && (
+                            <span className="inline-flex items-center rounded-lg bg-emerald-100 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                              -{item.discountPercent}%
+                            </span>
+                          )}
+                        </div>
+
+                        {!isIndividual && item.isPaid && item.paidAt && (
+                          <p className="text-xs font-semibold text-emerald-700">
+                            Pago em {formatDateBR(item.paidAt)}
+                            {item.paymentMethod ? ` • ${item.paymentMethod}` : ''}
+                            {item.note ? (
+                              <span className="text-[11px] text-stone-500 font-normal italic ml-1">
+                                ({item.note})
+                              </span>
+                            ) : null}
+                          </p>
+                        )}
+                      </div>
+
+                      {!isIndividual && item.discountPercent > 0 && !item.isPaid && (
+                        <div className="text-right shrink-0">
+                          <p className="text-[11px] text-stone-400 line-through">
+                            {formatCurrencyBRL(item.baseAmount)}
+                          </p>
+                          <p className="text-[10px] font-semibold text-emerald-700">
+                            com desconto
+                          </p>
+                        </div>
+                      )}
+                    </div>
+
+                    {isIndividual && renderIndividualLessonsList(item)}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-100">
+                      {isIndividual ? (
+                        <span className="text-xs font-bold text-stone-600">
+                          {item.monthLessons.length === 0
+                            ? 'Sem aulas no mês'
+                            : `${paidIndividualCount}/${item.monthLessons.length} aula(s) paga(s)`}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => toggleStudentPaid(item)}
+                          className={`min-h-[38px] rounded-xl px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 border transition cursor-pointer ${
+                            item.isPaid
+                              ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
+                              : 'bg-stone-900 text-white border-stone-900 hover:bg-stone-800'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>{item.isPaid ? 'Pago' : 'Marcar pago'}</span>
+                        </button>
+                      )}
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void copyReminder(buildStudentReminder(item))}
+                          className="min-h-[38px] rounded-xl border border-stone-200 bg-white hover:bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-700 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Copy className="w-3.5 h-3.5 text-amber-600" />
+                          <span>Lembrete</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => onSelectStudent(item.student.id)}
+                          aria-label={`Abrir ficha de ${item.student.name}`}
+                          className="min-h-[38px] rounded-xl border border-stone-200 bg-white hover:bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-700 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <User className="w-3.5 h-3.5 text-stone-500" />
+                          <span>Ficha</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setCalculatorStudentId(item.student.id)}
+                          aria-label={`Calculadora de desconto para ${item.student.name}`}
+                          className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-indigo-700 flex items-center justify-center cursor-pointer"
+                        >
+                          <Calculator className="w-4 h-4" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setEditingBillingStudentId(item.student.id)}
+                          aria-label={`Editar cobrança de ${item.student.name}`}
+                          className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-stone-50 text-stone-500 hover:text-amber-700 flex items-center justify-center cursor-pointer"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {renderSemesterMonthsGrid(item)}
                   </div>
-                </div>
-
-                {renderSemesterMonthsGrid(item)}
+                )}
               </div>
             );
           })}
