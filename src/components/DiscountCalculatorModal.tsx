@@ -2,10 +2,21 @@ import { useEffect, useState } from 'react';
 import { Calculator, Check, X } from 'lucide-react';
 import type { PaymentDefaults, Student } from '../types';
 import {
+  DURATION_OPTIONS,
   calculateDiscountedAmount,
+  calculatePricePerLesson,
   computePlanPricing,
   formatCurrencyBRL,
 } from '../utils/date';
+
+export interface CalculatorApplyPayload {
+  packageTotalAmount: number;
+  packageLessons: number;
+  installments: number;
+  baseAmount: number;
+  discountPercent: number;
+  finalAmount: number;
+}
 
 interface DiscountCalculatorModalProps {
   isOpen: boolean;
@@ -13,15 +24,10 @@ interface DiscountCalculatorModalProps {
   paymentDefaults: PaymentDefaults;
   initialStudentId?: string | null;
   onClose: () => void;
-  onApplyToStudent: (
-    studentId: string,
-    baseAmount: number,
-    discountPercent: number,
-    finalAmount: number,
-  ) => void;
+  onApplyToStudent: (studentId: string, payload: CalculatorApplyPayload) => void;
 }
 
-const DISCOUNT_PRESETS = [5, 10, 15, 20, 25];
+const DISCOUNT_PRESETS = [0, 5, 10, 15, 20];
 
 export function DiscountCalculatorModal({
   isOpen,
@@ -32,50 +38,69 @@ export function DiscountCalculatorModal({
   onApplyToStudent,
 }: DiscountCalculatorModalProps) {
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
-  const [baseText, setBaseText] = useState<string>('233.33');
+  const [durationMinutes, setDurationMinutes] = useState<number>(40);
+  const [packageTotalText, setPackageTotalText] = useState<string>('1400');
+  const [lessonsText, setLessonsText] = useState<string>('20');
+  const [installmentsText, setInstallmentsText] = useState<string>('6');
   const [percentText, setPercentText] = useState<string>('10');
-  const [finalText, setFinalText] = useState<string>('210');
+  const [finalTotalText, setFinalTotalText] = useState<string>('1260');
 
   const loadFromStudent = (studentId: string) => {
     setSelectedStudentId(studentId);
     const target = students.find((s) => s.id === studentId);
     if (!target) {
-      const pricing = computePlanPricing(
-        40,
-        'Pacote Semestral',
-        paymentDefaults,
-        paymentDefaults.packageLessonCount || 20,
-        '6x',
-      );
+      const dur = 40;
+      const lessons = paymentDefaults.packageLessonCount || 20;
+      const total =
+        typeof paymentDefaults.packageTotal40Min === 'number'
+          ? paymentDefaults.packageTotal40Min
+          : 1400;
       const pct = 10;
-      setBaseText(String(pricing.baseAmount));
+      setDurationMinutes(dur);
+      setPackageTotalText(String(total));
+      setLessonsText(String(lessons));
+      setInstallmentsText('6');
       setPercentText(String(pct));
-      setFinalText(String(calculateDiscountedAmount(pricing.baseAmount, pct)));
+      setFinalTotalText(String(calculateDiscountedAmount(total, pct)));
       return;
     }
 
+    const dur = target.durationMinutes === 30 ? 30 : 40;
     const plan = target.billing?.plan || 'Pacote Semestral';
-    const pricing = computePlanPricing(
-      target.durationMinutes,
+    const lessons =
+      target.billing?.packageLessons ||
+      (plan === 'Pacote Semestral'
+        ? paymentDefaults.packageLessonCount || 20
+        : plan === 'Pacote Mensal'
+          ? 4
+          : 1);
+    const inst =
+      plan === 'Pacote Semestral'
+        ? target.billing?.installments ||
+          (target.billing?.paymentCondition === 'À vista' ? 1 : 6)
+        : 1;
+    const computed = computePlanPricing(
+      dur,
       plan,
       paymentDefaults,
-      target.billing?.packageLessons,
+      lessons,
       target.billing?.paymentCondition,
-      target.billing?.installments,
+      inst,
     );
-    const base =
-      typeof target.billing?.baseAmount === 'number'
-        ? target.billing.baseAmount
-        : pricing.baseAmount;
+    const pkgTotal =
+      typeof target.billing?.packageTotalAmount === 'number'
+        ? target.billing.packageTotalAmount
+        : typeof target.billing?.baseAmount === 'number'
+          ? Math.round(target.billing.baseAmount * inst * 100) / 100
+          : computed.packageTotalAmount;
     const pct = target.billing?.discountPercent ?? 0;
-    const fin =
-      typeof target.billing?.finalAmount === 'number'
-        ? target.billing.finalAmount
-        : calculateDiscountedAmount(base, pct);
 
-    setBaseText(String(base));
+    setDurationMinutes(dur);
+    setPackageTotalText(String(pkgTotal));
+    setLessonsText(String(lessons));
+    setInstallmentsText(String(inst));
     setPercentText(String(pct));
-    setFinalText(String(fin));
+    setFinalTotalText(String(calculateDiscountedAmount(pkgTotal, pct)));
   };
 
   useEffect(() => {
@@ -86,53 +111,66 @@ export function DiscountCalculatorModal({
 
   if (!isOpen) return null;
 
-  const selectedStudent = students.find((s) => s.id === selectedStudentId);
-  const effectiveInstallments =
-    selectedStudent?.billing?.plan === 'Pacote Semestral'
-      ? selectedStudent.billing.installments ||
-        (selectedStudent.billing.paymentCondition === 'À vista' ? 1 : 6)
-      : !selectedStudent
-        ? 6
-        : 1;
-
-  const baseNum = Math.max(0, Number(baseText.replace(',', '.')) || 0);
+  const pkgTotalNum = Math.max(0, Number(packageTotalText.replace(',', '.')) || 0);
+  const parsedLessons = Math.max(
+    1,
+    Math.min(100, Math.round(Number(lessonsText) || 1)),
+  );
+  const parsedInstallments = Math.max(
+    1,
+    Math.min(12, Math.round(Number(installmentsText) || 1)),
+  );
   const pctNum = Math.max(0, Math.min(100, Number(percentText.replace(',', '.')) || 0));
-  const finalNum = Math.max(0, Number(finalText.replace(',', '.')) || 0);
-  const discountGiven = Math.max(0, Math.round((baseNum - finalNum) * 100) / 100);
+  const finalTotalNum = Math.max(
+    0,
+    Number(finalTotalText.replace(',', '.')) || 0,
+  );
+  const discountGiven = Math.max(
+    0,
+    Math.round((pkgTotalNum - finalTotalNum) * 100) / 100,
+  );
 
-  const handleBaseChange = (val: string) => {
-    setBaseText(val);
-    const b = Math.max(0, Number(val.replace(',', '.')) || 0);
-    setFinalText(String(calculateDiscountedAmount(b, pctNum)));
+  const unitBase = calculatePricePerLesson(pkgTotalNum, parsedLessons);
+  const unitFinal = calculatePricePerLesson(finalTotalNum, parsedLessons);
+  const baseInstallment =
+    Math.round((pkgTotalNum / parsedInstallments) * 100) / 100;
+  const finalInstallment =
+    Math.round((finalTotalNum / parsedInstallments) * 100) / 100;
+
+  const handlePackageTotalChange = (val: string) => {
+    setPackageTotalText(val);
+    const t = Math.max(0, Number(val.replace(',', '.')) || 0);
+    setFinalTotalText(String(calculateDiscountedAmount(t, pctNum)));
+  };
+
+  const handleDurationSelect = (mins: number) => {
+    setDurationMinutes(mins);
+    const lessons = paymentDefaults.packageLessonCount || 20;
+    const total =
+      mins === 30
+        ? paymentDefaults.packageTotal30Min
+        : paymentDefaults.packageTotal40Min;
+    setLessonsText(String(lessons));
+    setPackageTotalText(String(total));
+    setFinalTotalText(String(calculateDiscountedAmount(total, pctNum)));
   };
 
   const handlePercentChange = (val: string) => {
     setPercentText(val);
     const p = Math.max(0, Math.min(100, Number(val.replace(',', '.')) || 0));
-    setFinalText(String(calculateDiscountedAmount(baseNum, p)));
+    setFinalTotalText(String(calculateDiscountedAmount(pkgTotalNum, p)));
   };
 
-  const handleFinalChange = (val: string) => {
-    setFinalText(val);
+  const handleFinalTotalChange = (val: string) => {
+    setFinalTotalText(val);
     const f = Math.max(0, Number(val.replace(',', '.')) || 0);
-    if (baseNum > 0) {
+    if (pkgTotalNum > 0) {
       const computedPct = Math.max(
         0,
-        Math.min(100, Math.round(((baseNum - f) / baseNum) * 10000) / 100),
+        Math.min(100, Math.round(((pkgTotalNum - f) / pkgTotalNum) * 10000) / 100),
       );
       setPercentText(String(computedPct));
     }
-  };
-
-  const applyPresetBase = (duration: 30 | 40, condition: '6x' | 'À vista') => {
-    const p = computePlanPricing(
-      duration,
-      'Pacote Semestral',
-      paymentDefaults,
-      paymentDefaults.packageLessonCount || 20,
-      condition,
-    );
-    handleBaseChange(String(p.baseAmount));
   };
 
   return (
@@ -145,10 +183,10 @@ export function DiscountCalculatorModal({
             </div>
             <div>
               <h2 className="text-base font-bold text-stone-900">
-                Calculadora de Desconto
+                Calculadora do Pacote
               </h2>
               <p className="text-xs text-stone-500">
-                Calcule por porcentagem ou valor final
+                Valor do pacote, aulas e desconto por aula
               </p>
             </div>
           </div>
@@ -184,53 +222,72 @@ export function DiscountCalculatorModal({
             </div>
           )}
 
-          {!selectedStudent && (
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => applyPresetBase(30, '6x')}
-                className="px-2.5 py-1 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-[11px] font-semibold text-stone-700 cursor-pointer"
-              >
-                30 min (6x)
-              </button>
-              <button
-                type="button"
-                onClick={() => applyPresetBase(40, '6x')}
-                className="px-2.5 py-1 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-[11px] font-semibold text-stone-700 cursor-pointer"
-              >
-                40 min (6x)
-              </button>
-              <button
-                type="button"
-                onClick={() => applyPresetBase(30, 'À vista')}
-                className="px-2.5 py-1 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-[11px] font-semibold text-stone-700 cursor-pointer"
-              >
-                30 min (À vista)
-              </button>
-              <button
-                type="button"
-                onClick={() => applyPresetBase(40, 'À vista')}
-                className="px-2.5 py-1 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-[11px] font-semibold text-stone-700 cursor-pointer"
-              >
-                40 min (À vista)
-              </button>
-            </div>
-          )}
-
+          {/* Tempo de duração */}
           <div>
             <label className="block text-xs font-semibold text-stone-700 mb-1.5">
-              {effectiveInstallments > 1
-                ? `Valor base da parcela (${effectiveInstallments}x) (R$)`
-                : 'Valor base da cobrança (R$)'}
+              Duração da aula
             </label>
-            <input
-              type="number"
-              min={0}
-              step="0.01"
-              value={baseText}
-              onChange={(e) => handleBaseChange(e.target.value)}
-              className="w-full min-h-[46px] rounded-2xl border border-stone-200 px-3.5 py-2.5 text-base sm:text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
-            />
+            <div className="grid grid-cols-2 gap-2">
+              {DURATION_OPTIONS.map((mins) => (
+                <button
+                  key={mins}
+                  type="button"
+                  aria-pressed={durationMinutes === mins}
+                  onClick={() => handleDurationSelect(mins)}
+                  className={`min-h-[40px] rounded-2xl text-xs font-bold border transition cursor-pointer ${
+                    durationMinutes === mins
+                      ? 'bg-stone-900 text-white border-stone-900'
+                      : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                  }`}
+                >
+                  {mins} min
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="col-span-3 sm:col-span-1">
+              <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                Valor do pacote (R$)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                value={packageTotalText}
+                onChange={(e) => handlePackageTotalChange(e.target.value)}
+                className="w-full min-h-[44px] rounded-2xl border border-stone-200 px-3 py-2 text-base sm:text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+            </div>
+
+            <div className="col-span-1">
+              <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                Nº de aulas
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={lessonsText}
+                onChange={(e) => setLessonsText(e.target.value)}
+                className="w-full min-h-[44px] rounded-2xl border border-stone-200 px-3 py-2 text-base sm:text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+            </div>
+
+            <div className="col-span-2 sm:col-span-1">
+              <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                Parcelas (1-12x)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={12}
+                value={installmentsText}
+                onChange={(e) => setInstallmentsText(e.target.value)}
+                className="w-full min-h-[44px] rounded-2xl border border-stone-200 px-3 py-2 text-base sm:text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+            </div>
           </div>
 
           <div>
@@ -270,14 +327,14 @@ export function DiscountCalculatorModal({
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-stone-500 mb-1">
-                  Valor final desejado (R$)
+                  Total final desejado (R$)
                 </label>
                 <input
                   type="number"
                   min={0}
                   step="0.01"
-                  value={finalText}
-                  onChange={(e) => handleFinalChange(e.target.value)}
+                  value={finalTotalText}
+                  onChange={(e) => handleFinalTotalChange(e.target.value)}
                   className="w-full min-h-[44px] rounded-2xl border border-stone-200 px-3.5 py-2 text-base sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
                 />
               </div>
@@ -286,36 +343,49 @@ export function DiscountCalculatorModal({
 
           {/* Resultado */}
           <div className="rounded-3xl bg-amber-50/90 border border-amber-200/80 p-4 space-y-2">
-            <div className="flex items-center justify-between text-xs text-stone-600">
-              <span>Desconto aplicado</span>
-              <span className="font-bold text-rose-700">
-                -{formatCurrencyBRL(discountGiven)} ({pctNum}%)
-              </span>
-            </div>
             <div className="flex items-center justify-between">
-              <span className="text-sm font-bold text-stone-900">
-                {effectiveInstallments > 1 ? 'Valor final por parcela' : 'Valor final'}
-              </span>
-              <span className="text-xl font-extrabold text-amber-800">
-                {formatCurrencyBRL(finalNum)}
-              </span>
+              <div>
+                <p className="text-sm font-bold text-stone-900">Valor por aula</p>
+                <p className="text-[11px] text-stone-500">
+                  {durationMinutes} min • {parsedLessons} aula(s)
+                </p>
+              </div>
+              <div className="text-right">
+                {pctNum > 0 && (
+                  <p className="text-[11px] text-stone-400 line-through">
+                    {formatCurrencyBRL(unitBase)}
+                  </p>
+                )}
+                <p className="text-xl font-extrabold text-amber-800">
+                  {formatCurrencyBRL(unitFinal)}
+                </p>
+              </div>
             </div>
-            {effectiveInstallments > 1 && (
-              <>
-                <div className="flex items-center justify-between text-xs text-stone-700 pt-1.5 border-t border-amber-200/70">
-                  <span>Total do pacote ({effectiveInstallments}x)</span>
+
+            <div className="pt-2 border-t border-amber-200/70 space-y-1 text-xs">
+              {discountGiven > 0 && (
+                <div className="flex items-center justify-between text-stone-600">
+                  <span>Desconto aplicado</span>
+                  <span className="font-bold text-rose-700">
+                    -{formatCurrencyBRL(discountGiven)} ({pctNum}%)
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between text-stone-700">
+                <span>Total final do pacote</span>
+                <span className="font-extrabold text-stone-900">
+                  {formatCurrencyBRL(finalTotalNum)}
+                </span>
+              </div>
+              {parsedInstallments > 1 && (
+                <div className="flex items-center justify-between text-stone-700">
+                  <span>Parcela ({parsedInstallments}x)</span>
                   <span className="font-bold text-stone-900">
-                    {formatCurrencyBRL(finalNum * effectiveInstallments)}
+                    {formatCurrencyBRL(finalInstallment)}
                   </span>
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-stone-500">
-                  <span>Economia total ({effectiveInstallments}x)</span>
-                  <span className="font-semibold text-stone-700">
-                    {formatCurrencyBRL(discountGiven * effectiveInstallments)}
-                  </span>
-                </div>
-              </>
-            )}
+              )}
+            </div>
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-1">
@@ -330,7 +400,14 @@ export function DiscountCalculatorModal({
               <button
                 type="button"
                 onClick={() =>
-                  onApplyToStudent(selectedStudentId, baseNum, pctNum, finalNum)
+                  onApplyToStudent(selectedStudentId, {
+                    packageTotalAmount: Math.round(pkgTotalNum * 100) / 100,
+                    packageLessons: parsedLessons,
+                    installments: parsedInstallments,
+                    baseAmount: baseInstallment,
+                    discountPercent: pctNum,
+                    finalAmount: finalInstallment,
+                  })
                 }
                 className="rounded-2xl bg-amber-600 hover:bg-amber-700 px-5 py-3 text-sm font-semibold text-white inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
               >

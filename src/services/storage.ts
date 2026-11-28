@@ -20,6 +20,7 @@ import type {
 import {
   DEFAULT_PAYMENT_VALUES,
   calculateDiscountedAmount,
+  calculatePricePerLesson,
   createId,
   getTodayLocalISO,
 } from '../utils/date';
@@ -73,27 +74,41 @@ function isValidFamilyRelation(value: unknown): value is FamilyRelation {
 }
 
 function normalizePaymentDefaults(
-  raw?: Partial<PaymentDefaults> & Record<string, unknown> | null,
+  raw?: (Partial<PaymentDefaults> & Record<string, unknown>) | null,
 ): PaymentDefaults {
-  const numOrDefault = (val: unknown, fallback: number): number =>
-    typeof val === 'number' && Number.isFinite(val) && val >= 0 ? val : fallback;
+  const numOrNull = (val: unknown): number | null =>
+    typeof val === 'number' && Number.isFinite(val) && val >= 0 ? val : null;
 
-  const legacyIndividual = raw?.['Aula Individual'];
+  const packageLessonCount = Math.max(
+    1,
+    Math.round(
+      numOrNull(raw?.packageLessonCount) ??
+        DEFAULT_PAYMENT_VALUES.packageLessonCount,
+    ),
+  );
+
+  const rawTotal30 = numOrNull(raw?.packageTotal30Min);
+  const rawUnit30 = numOrNull(raw?.lesson30Min);
+  const packageTotal30Min =
+    rawTotal30 ??
+    (rawUnit30 !== null
+      ? Math.round(rawUnit30 * packageLessonCount * 100) / 100
+      : DEFAULT_PAYMENT_VALUES.packageTotal30Min);
+
+  const rawTotal40 = numOrNull(raw?.packageTotal40Min);
+  const rawUnit40 = numOrNull(raw?.lesson40Min ?? raw?.['Aula Individual']);
+  const packageTotal40Min =
+    rawTotal40 ??
+    (rawUnit40 !== null
+      ? Math.round(rawUnit40 * packageLessonCount * 100) / 100
+      : DEFAULT_PAYMENT_VALUES.packageTotal40Min);
+
   return {
-    lesson30Min: numOrDefault(raw?.lesson30Min, DEFAULT_PAYMENT_VALUES.lesson30Min),
-    lesson40Min: numOrDefault(
-      raw?.lesson40Min ?? legacyIndividual,
-      DEFAULT_PAYMENT_VALUES.lesson40Min,
-    ),
-    packageLessonCount: Math.max(
-      1,
-      Math.round(
-        numOrDefault(
-          raw?.packageLessonCount,
-          DEFAULT_PAYMENT_VALUES.packageLessonCount,
-        ),
-      ),
-    ),
+    packageTotal30Min,
+    packageTotal40Min,
+    lesson30Min: calculatePricePerLesson(packageTotal30Min, packageLessonCount),
+    lesson40Min: calculatePricePerLesson(packageTotal40Min, packageLessonCount),
+    packageLessonCount,
   };
 }
 

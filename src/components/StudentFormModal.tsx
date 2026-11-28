@@ -1,27 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Cake, Calendar, Check, UserPlus, Users, X } from 'lucide-react';
-import type {
-  DayOfWeek,
-  FamilyRelation,
-  InstrumentType,
-  PaymentCondition,
-  PaymentDefaults,
-  PaymentPlan,
-  Student,
-  StudentBilling,
-} from '../types';
+import { Cake, Calendar, Check, UserPlus, X } from 'lucide-react';
+import type { DayOfWeek, InstrumentType, Student } from '../types';
 import {
   DAYS_OF_WEEK,
   DURATION_OPTIONS,
-  FAMILY_RELATIONS,
   INSTRUMENT_TYPES,
   MONTH_NAMES_PT,
-  PAYMENT_CONDITIONS,
-  PAYMENT_PLANS,
   calculateAgeFromBirthDate,
-  calculateDiscountedAmount,
-  computePlanPricing,
-  formatCurrencyBRL,
   formatTimeWithTeacher,
   getCurrentMonthKey,
   getTodayLocalISO,
@@ -36,16 +21,11 @@ export interface StudentFormValues {
   dayOfWeek: DayOfWeek;
   time: string;
   durationMinutes: number;
-  billing: StudentBilling;
-  linkedStudentId?: string;
 }
 
 interface StudentFormModalProps {
   isOpen: boolean;
   initialStudent?: Student | null;
-  otherStudents: Student[];
-  paymentDefaults: PaymentDefaults;
-  existingGuardians: string[];
   onClose: () => void;
   onSave: (values: StudentFormValues, existingId?: string) => void;
 }
@@ -53,9 +33,6 @@ interface StudentFormModalProps {
 export function StudentFormModal({
   isOpen,
   initialStudent,
-  otherStudents,
-  paymentDefaults,
-  existingGuardians,
   onClose,
   onSave,
 }: StudentFormModalProps) {
@@ -67,16 +44,6 @@ export function StudentFormModal({
   const [dayOfWeek, setDayOfWeek] = useState<DayOfWeek>('Quarta-feira');
   const [time, setTime] = useState('15:30');
   const [durationMinutes, setDurationMinutes] = useState<number>(40);
-
-  const [plan, setPlan] = useState<PaymentPlan>('Pacote Semestral');
-  const [packageLessonsText, setPackageLessonsText] = useState<string>('20');
-  const [paymentCondition, setPaymentCondition] = useState<PaymentCondition>('6x');
-  const [remainingMonthsText, setRemainingMonthsText] = useState<string>('4');
-  const [baseAmountText, setBaseAmountText] = useState<string>('');
-  const [dueDayText, setDueDayText] = useState<string>('10');
-  const [linkedStudentId, setLinkedStudentId] = useState<string>('');
-  const [guardianName, setGuardianName] = useState<string>('');
-  const [familyRelation, setFamilyRelation] = useState<FamilyRelation>('Individual');
 
   const [error, setError] = useState<string | null>(null);
 
@@ -113,43 +80,7 @@ export function StudentFormModal({
       );
       setDayOfWeek(initialStudent.dayOfWeek);
       setTime(initialStudent.time || '15:30');
-      const dur = initialStudent.durationMinutes === 30 ? 30 : 40;
-      setDurationMinutes(dur);
-
-      const currentPlan = initialStudent.billing?.plan || 'Pacote Semestral';
-      const lessonsCount =
-        initialStudent.billing?.packageLessons || paymentDefaults.packageLessonCount || 20;
-      const cond = initialStudent.billing?.paymentCondition || '6x';
-      const instCount = initialStudent.billing?.installments || 4;
-      const computed = computePlanPricing(
-        dur,
-        currentPlan,
-        paymentDefaults,
-        lessonsCount,
-        cond,
-        instCount,
-      );
-
-      setPlan(currentPlan);
-      setPackageLessonsText(String(lessonsCount));
-      setPaymentCondition(cond);
-      setRemainingMonthsText(String(instCount));
-      setBaseAmountText(
-        String(
-          typeof initialStudent.billing?.baseAmount === 'number'
-            ? initialStudent.billing.baseAmount
-            : computed.baseAmount,
-        ),
-      );
-      setDueDayText(String(initialStudent.billing?.dueDay || 10));
-
-      const existingGroupId = initialStudent.billing?.familyGroupId;
-      const matchedSibling = existingGroupId
-        ? otherStudents.find((s) => s.billing?.familyGroupId === existingGroupId)
-        : undefined;
-      setLinkedStudentId(matchedSibling?.id || '');
-      setGuardianName(initialStudent.billing?.guardianName || '');
-      setFamilyRelation(initialStudent.billing?.familyRelation || 'Individual');
+      setDurationMinutes(initialStudent.durationMinutes === 30 ? 30 : 40);
     } else {
       setName('');
       setBirthDate('');
@@ -159,29 +90,9 @@ export function StudentFormModal({
       setDayOfWeek('Quarta-feira');
       setTime('15:30');
       setDurationMinutes(40);
-
-      const defaultPlan: PaymentPlan = 'Pacote Semestral';
-      const defaultLessons = paymentDefaults.packageLessonCount || 20;
-      const computed = computePlanPricing(
-        40,
-        defaultPlan,
-        paymentDefaults,
-        defaultLessons,
-        '6x',
-        4,
-      );
-      setPlan(defaultPlan);
-      setPackageLessonsText(String(defaultLessons));
-      setPaymentCondition('6x');
-      setRemainingMonthsText('4');
-      setBaseAmountText(String(computed.baseAmount));
-      setDueDayText('10');
-      setLinkedStudentId('');
-      setGuardianName('');
-      setFamilyRelation('Individual');
     }
     setError(null);
-  }, [isOpen, initialStudent, otherStudents, paymentDefaults]);
+  }, [isOpen, initialStudent]);
 
   if (!isOpen) return null;
 
@@ -191,59 +102,11 @@ export function StudentFormModal({
     liveAge !== '' ? liveAge : initialStudent?.age ?? '';
   const tenurePreview = formatTimeWithTeacher(startedMonthISO);
 
-  const parsedLessons = Math.max(
-    1,
-    Math.round(Number(packageLessonsText) || paymentDefaults.packageLessonCount || 20),
-  );
-  const parsedRemaining = Math.max(
-    1,
-    Math.min(12, Math.round(Number(remainingMonthsText) || 4)),
-  );
-  const livePricing = computePlanPricing(
-    durationMinutes,
-    plan,
-    paymentDefaults,
-    parsedLessons,
-    paymentCondition,
-    parsedRemaining,
-  );
-
-  const recalculateBase = (
-    nextDur: number,
-    nextPlan: PaymentPlan,
-    nextLessons: number,
-    nextCond: PaymentCondition,
-    nextRem: number,
-  ) => {
-    const calc = computePlanPricing(
-      nextDur,
-      nextPlan,
-      paymentDefaults,
-      nextLessons,
-      nextCond,
-      nextRem,
-    );
-    setBaseAmountText(String(calc.baseAmount));
-  };
-
   const toggleLessonType = (type: InstrumentType) => {
     setError(null);
     setLessonTypes((prev) =>
       prev.includes(type) ? prev.filter((item) => item !== type) : [...prev, type],
     );
-  };
-
-  const handleLinkStudentChange = (targetId: string) => {
-    setLinkedStudentId(targetId);
-    if (!targetId) return;
-    const sibling = otherStudents.find((s) => s.id === targetId);
-    if (!sibling) return;
-    if (!guardianName.trim() && sibling.billing?.guardianName) {
-      setGuardianName(sibling.billing.guardianName);
-    }
-    if (familyRelation === 'Individual') {
-      setFamilyRelation('Irmãos');
-    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -265,29 +128,6 @@ export function StudentFormModal({
           ? initialStudent.age
           : '';
 
-    const parsedBase = Math.max(0, Number(baseAmountText.replace(',', '.')) || 0);
-    const existingDiscount = initialStudent?.billing?.discountPercent || 0;
-    const parsedDueDay = Math.max(1, Math.min(31, Math.round(Number(dueDayText) || 10)));
-
-    const billing: StudentBilling = {
-      plan,
-      packageLessons: livePricing.lessons,
-      paymentCondition: plan === 'Pacote Semestral' ? paymentCondition : 'À vista',
-      installments: livePricing.installments,
-      packageTotalAmount: livePricing.packageTotalAmount,
-      baseAmount: parsedBase,
-      discountPercent: existingDiscount,
-      finalAmount: calculateDiscountedAmount(parsedBase, existingDiscount),
-      dueDay: parsedDueDay,
-      familyRelation,
-    };
-    if (guardianName.trim()) {
-      billing.guardianName = guardianName.trim();
-    }
-    if (initialStudent?.billing?.familyGroupId && linkedStudentId) {
-      billing.familyGroupId = initialStudent.billing.familyGroupId;
-    }
-
     onSave(
       {
         name: name.trim(),
@@ -298,8 +138,6 @@ export function StudentFormModal({
         dayOfWeek,
         time: time || '15:00',
         durationMinutes,
-        billing,
-        linkedStudentId,
       },
       initialStudent?.id,
     );
@@ -489,275 +327,23 @@ export function StudentFormModal({
                   <button
                     key={mins}
                     type="button"
-                    onClick={() => {
-                      setDurationMinutes(mins);
-                      recalculateBase(
-                        mins,
-                        plan,
-                        parsedLessons,
-                        paymentCondition,
-                        parsedRemaining,
-                      );
-                    }}
+                    onClick={() => setDurationMinutes(mins)}
                     className={`min-h-[44px] rounded-2xl text-sm font-semibold border transition cursor-pointer ${
                       selected
                         ? 'bg-stone-900 text-white border-stone-900'
                         : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
                     }`}
                   >
-                    {mins} min ({formatCurrencyBRL(mins === 30 ? paymentDefaults.lesson30Min : paymentDefaults.lesson40Min)})
+                    {mins} min
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {/* Plano, Parcelamento e Família */}
-          <div className="rounded-3xl bg-stone-50/90 border border-stone-200/80 p-4 space-y-3.5">
-            <div className="flex items-center gap-2">
-              <Users className="w-4 h-4 text-amber-600" />
-              <p className="text-xs font-bold text-stone-800">
-                Plano e Família (Pagamento)
-              </p>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1.5">
-                Plano da aula
-              </label>
-              <div className="grid grid-cols-3 gap-1.5">
-                {PAYMENT_PLANS.map((item) => {
-                  const selected = plan === item;
-                  return (
-                    <button
-                      key={item}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => {
-                        setPlan(item);
-                        recalculateBase(
-                          durationMinutes,
-                          item,
-                          parsedLessons,
-                          paymentCondition,
-                          parsedRemaining,
-                        );
-                      }}
-                      className={`min-h-[42px] px-2 py-1.5 rounded-2xl text-[11px] sm:text-xs font-semibold border transition text-center cursor-pointer ${
-                        selected
-                          ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
-                          : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
-                      }`}
-                    >
-                      {item}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {plan === 'Pacote Semestral' && (
-              <div className="rounded-2xl bg-white border border-amber-200/80 p-3 space-y-3">
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-stone-700 mb-1">
-                      Aulas no pacote
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={60}
-                      value={packageLessonsText}
-                      onChange={(e) => {
-                        setPackageLessonsText(e.target.value);
-                        const nextLessons = Math.max(1, Math.round(Number(e.target.value) || 20));
-                        recalculateBase(
-                          durationMinutes,
-                          plan,
-                          nextLessons,
-                          paymentCondition,
-                          parsedRemaining,
-                        );
-                      }}
-                      className="w-full min-h-[40px] rounded-xl border border-stone-200 px-3 py-1.5 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
-                    />
-                  </div>
-                  <div className="flex flex-col justify-end">
-                    <div className="rounded-xl bg-amber-50 px-3 py-2">
-                      <p className="text-[10px] font-semibold text-amber-800">Total do pacote</p>
-                      <p className="text-sm font-extrabold text-amber-900">
-                        {formatCurrencyBRL(livePricing.packageTotalAmount)}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-stone-700 mb-1.5">
-                    Forma de pagamento
-                  </label>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {PAYMENT_CONDITIONS.map((cond) => {
-                      const selected = paymentCondition === cond;
-                      return (
-                        <button
-                          key={cond}
-                          type="button"
-                          aria-pressed={selected}
-                          onClick={() => {
-                            setPaymentCondition(cond);
-                            recalculateBase(
-                              durationMinutes,
-                              plan,
-                              parsedLessons,
-                              cond,
-                              parsedRemaining,
-                            );
-                          }}
-                          className={`min-h-[38px] px-2 py-1 rounded-xl text-[11px] font-semibold border transition cursor-pointer ${
-                            selected
-                              ? 'bg-stone-900 text-white border-stone-900'
-                              : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
-                          }`}
-                        >
-                          {cond}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {paymentCondition === 'Meses restantes' && (
-                  <div>
-                    <label className="block text-[11px] font-semibold text-stone-700 mb-1">
-                      Quantidade de meses restantes
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={12}
-                      value={remainingMonthsText}
-                      onChange={(e) => {
-                        setRemainingMonthsText(e.target.value);
-                        const nextRem = Math.max(
-                          1,
-                          Math.min(12, Math.round(Number(e.target.value) || 4)),
-                        );
-                        recalculateBase(
-                          durationMinutes,
-                          plan,
-                          parsedLessons,
-                          paymentCondition,
-                          nextRem,
-                        );
-                      }}
-                      className="w-full min-h-[40px] rounded-xl border border-stone-200 px-3 py-1.5 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
-                  {livePricing.installments > 1
-                    ? `Valor da parcela (${livePricing.installments}x) R$`
-                    : 'Valor (R$)'}
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  value={baseAmountText}
-                  onChange={(e) => setBaseAmountText(e.target.value)}
-                  className="w-full min-h-[44px] rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-base sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
-                  Dia do vencimento
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={31}
-                  value={dueDayText}
-                  onChange={(e) => setDueDayText(e.target.value)}
-                  placeholder="10"
-                  className="w-full min-h-[44px] rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-base sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
-                />
-              </div>
-            </div>
-
-            {otherStudents.length > 0 && (
-              <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
-                  Vincular com outro aluno (irmão / família)
-                </label>
-                <select
-                  value={linkedStudentId}
-                  onChange={(e) => handleLinkStudentChange(e.target.value)}
-                  className="w-full min-h-[44px] rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-amber-500"
-                >
-                  <option value="">Sem vínculo com outro aluno</option>
-                  {otherStudents.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                      {s.billing?.guardianName ? ` (Resp.: ${s.billing.guardianName})` : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                Nome da mãe / pai / responsável (opcional)
-              </label>
-              <input
-                type="text"
-                list="acorde-guardians-list"
-                value={guardianName}
-                onChange={(e) => setGuardianName(e.target.value)}
-                placeholder="Ex: Fernanda Silva"
-                className="w-full min-h-[44px] rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
-              />
-              {existingGuardians.length > 0 && (
-                <datalist id="acorde-guardians-list">
-                  {existingGuardians.map((g) => (
-                    <option key={g} value={g} />
-                  ))}
-                </datalist>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1.5">
-                Vínculo familiar
-              </label>
-              <div className="flex flex-wrap gap-1.5">
-                {FAMILY_RELATIONS.map((rel) => {
-                  const selected = familyRelation === rel;
-                  return (
-                    <button
-                      key={rel}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => setFamilyRelation(rel)}
-                      className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
-                        selected
-                          ? 'bg-stone-900 text-white border-stone-900'
-                          : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
-                      }`}
-                    >
-                      {rel}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
+          <p className="text-[11px] text-stone-400">
+            Valores, pacote e vínculo familiar são configurados na aba <strong>Pagamento</strong>.
+          </p>
 
           {error && (
             <p className="text-xs font-medium text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">

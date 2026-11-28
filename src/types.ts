@@ -30,6 +30,8 @@ export type FamilyRelation =
   | 'Pai e filho(a)';
 
 export interface PaymentDefaults {
+  packageTotal30Min: number;
+  packageTotal40Min: number;
   lesson30Min: number;
   lesson40Min: number;
   packageLessonCount: number;

@@ -258,15 +258,6 @@ export function App() {
     [appData.students, selectedStudentId],
   );
 
-  const existingGuardians = useMemo(() => {
-    const set = new Set<string>();
-    for (const s of appData.students) {
-      const g = s.billing?.guardianName?.trim();
-      if (g) set.add(g);
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [appData.students]);
-
   const handleGoogleLogin = async () => {
     setAuthError(null);
     setAuthLoading(true);
@@ -308,27 +299,25 @@ export function App() {
 
   const handleSaveStudent = (values: StudentFormValues, existingId?: string) => {
     const now = new Date().toISOString();
-    const { linkedStudentId, ...studentFields } = values;
-    const primaryLessonType = studentFields.lessonTypes[0] || 'Violão';
+    const primaryLessonType = values.lessonTypes[0] || 'Violão';
 
     if (existingId) {
       const updatedStudents = appData.students.map((s) =>
         s.id === existingId
           ? {
               ...s,
-              ...studentFields,
+              ...values,
               lessonType: primaryLessonType,
               updatedAt: now,
             }
           : s,
       );
-      const linkedList = linkStudentsInFamily(updatedStudents, existingId, linkedStudentId, now);
-      persistData({ ...appData, students: linkedList }, true);
+      persistData({ ...appData, students: updatedStudents }, true);
       notify('Dados do aluno atualizados!');
     } else {
       const newStudent: Student = {
         id: createId('student'),
-        ...studentFields,
+        ...values,
         lessonType: primaryLessonType,
         workingSongIds: [],
         songProgress: [],
@@ -345,13 +334,7 @@ export function App() {
         createdAt: now,
         updatedAt: now,
       };
-      const linkedList = linkStudentsInFamily(
-        [newStudent, ...appData.students],
-        newStudent.id,
-        linkedStudentId,
-        now,
-      );
-      persistData({ ...appData, students: linkedList }, true);
+      persistData({ ...appData, students: [newStudent, ...appData.students] }, true);
       setSelectedStudentId(newStudent.id);
       notify(`${newStudent.name} adicionado(a)!`);
     }
@@ -377,13 +360,14 @@ export function App() {
   const handleSaveStudentBilling = (
     studentId: string,
     billing: StudentBilling,
+    durationMinutes: number,
     linkedStudentId?: string,
   ) => {
     const target = appData.students.find((s) => s.id === studentId);
     if (!target) return;
     const now = new Date().toISOString();
     const updatedStudents = appData.students.map((s) =>
-      s.id === studentId ? { ...s, billing, updatedAt: now } : s,
+      s.id === studentId ? { ...s, billing, durationMinutes, updatedAt: now } : s,
     );
     const linkedList = linkStudentsInFamily(updatedStudents, studentId, linkedStudentId, now);
     persistData({ ...appData, students: linkedList }, true);
@@ -812,9 +796,6 @@ export function App() {
       <StudentFormModal
         isOpen={isStudentFormOpen}
         initialStudent={editingStudent}
-        otherStudents={appData.students.filter((s) => s.id !== editingStudent?.id)}
-        paymentDefaults={appData.paymentDefaults}
-        existingGuardians={existingGuardians}
         onClose={() => {
           setIsStudentFormOpen(false);
           setEditingStudent(null);

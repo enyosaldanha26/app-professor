@@ -27,6 +27,7 @@ import type {
 import {
   PAYMENT_PLANS,
   calculateDiscountedAmount,
+  calculatePricePerLesson,
   computePlanPricing,
   formatCurrencyBRL,
   formatDateBR,
@@ -36,7 +37,10 @@ import {
   isPaymentOverdue,
   shiftMonthKey,
 } from '../utils/date';
-import { DiscountCalculatorModal } from './DiscountCalculatorModal';
+import {
+  type CalculatorApplyPayload,
+  DiscountCalculatorModal,
+} from './DiscountCalculatorModal';
 import { PaymentDefaultsModal } from './PaymentDefaultsModal';
 import { PaymentPinModal } from './PaymentPinGate';
 import { StudentBillingModal } from './StudentBillingModal';
@@ -50,6 +54,7 @@ interface PaymentsTabProps {
   onSaveStudentBilling: (
     studentId: string,
     billing: StudentBilling,
+    durationMinutes: number,
     linkedStudentId?: string,
   ) => void;
   onUpdatePaymentDefaults: (defaults: PaymentDefaults) => void;
@@ -64,10 +69,12 @@ type PlanFilter = 'all' | PaymentPlan;
 
 interface ResolvedStudentBilling {
   student: Student;
+  hasBilling: boolean;
   plan: PaymentPlan;
   packageLessons?: number;
   paymentCondition?: PaymentCondition;
   installments: number;
+  pricePerLesson: number;
   baseAmount: number;
   discountPercent: number;
   finalAmount: number;
@@ -100,7 +107,11 @@ function getPlanBadgeClass(plan: PaymentPlan): string {
 }
 
 function formatPackageBadge(item: ResolvedStudentBilling): string | null {
-  if (item.plan !== 'Pacote Semestral') return null;
+  if (!item.hasBilling) return null;
+  if (item.plan === 'Aula Individual') return '1 aula avulsa';
+  if (item.plan === 'Pacote Mensal') {
+    return item.packageLessons ? `${item.packageLessons} aulas` : '4 aulas';
+  }
   const lessonsPart = item.packageLessons ? `${item.packageLessons} aulas` : 'Pacote';
   if (item.paymentCondition === 'Meses restantes') {
     return `${lessonsPart} • ${item.installments}x (restantes)`;
@@ -149,6 +160,7 @@ export function PaymentsTab({
   const resolvedList = useMemo<ResolvedStudentBilling[]>(() => {
     return students
       .map((student) => {
+        const hasBilling = Boolean(student.billing && student.billing.plan);
         const plan = student.billing?.plan || 'Pacote Semestral';
         const pricing = computePlanPricing(
           student.durationMinutes,
@@ -158,44 +170,52 @@ export function PaymentsTab({
           student.billing?.paymentCondition,
           student.billing?.installments,
         );
-        const baseAmount =
-          typeof student.billing?.baseAmount === 'number'
-            ? student.billing.baseAmount
-            : pricing.baseAmount;
-        const discountPercent = student.billing?.discountPercent ?? 0;
-        const finalAmount =
-          typeof student.billing?.finalAmount === 'number'
-            ? student.billing.finalAmount
-            : calculateDiscountedAmount(baseAmount, discountPercent);
+        const packageLessons =
+          student.billing?.packageLessons || pricing.lessons;
         const installments =
           plan === 'Pacote Semestral'
             ? student.billing?.installments || pricing.installments
             : 1;
+        const baseAmount = hasBilling
+          ? typeof student.billing?.baseAmount === 'number'
+            ? student.billing.baseAmount
+            : pricing.baseAmount
+          : 0;
+        const discountPercent = student.billing?.discountPercent ?? 0;
+        const finalAmount = hasBilling
+          ? typeof student.billing?.finalAmount === 'number'
+            ? student.billing.finalAmount
+            : calculateDiscountedAmount(baseAmount, discountPercent)
+          : 0;
+        const totalPackageAfterDiscount =
+          Math.round(finalAmount * installments * 100) / 100;
+        const pricePerLesson = hasBilling
+          ? calculatePricePerLesson(totalPackageAfterDiscount, packageLessons)
+          : 0;
         const dueDay = student.billing?.dueDay || 10;
         const guardianName = (student.billing?.guardianName || '').trim();
         const familyGroupId = (student.billing?.familyGroupId || '').trim();
         const familyRelation = student.billing?.familyRelation || 'Individual';
 
         const record = student.paymentRecords?.[monthKey];
-        const isPaid = record?.status === 'paid';
+        const isPaid = hasBilling && record?.status === 'paid';
         const effectivePaidAmount =
           isPaid && typeof record?.amountPaid === 'number'
             ? record.amountPaid
             : finalAmount;
-        const isOverdue = isPaymentOverdue(monthKey, dueDay, isPaid);
+        const isOverdue = hasBilling && isPaymentOverdue(monthKey, dueDay, isPaid);
 
         return {
           student,
+          hasBilling,
           plan,
-          packageLessons:
-            plan === 'Pacote Semestral'
-              ? student.billing?.packageLessons || pricing.lessons
-              : undefined,
+          packageLessons: plan !== 'Aula Individual' ? packageLessons : 1,
           paymentCondition:
             plan === 'Pacote Semestral'
               ? student.billing?.paymentCondition || '6x'
               : undefined,
           installments,
+          pricePerLesson,
           baseAmount,
           discountPercent,
           finalAmount,
@@ -219,6 +239,7 @@ export function PaymentsTab({
     let overdueCount = 0;
 
     for (const item of resolvedList) {
+      if (!item.hasBilling) continue;
       totalExpected += item.finalAmount;
       if (item.isPaid) {
         totalReceived += item.effectivePaidAmount;
@@ -242,6 +263,11 @@ export function PaymentsTab({
 
   const filteredList = useMemo(() => {
     return resolvedList.filter((item) => {
+      if (!item.hasBilling) {
+        if (planFilter !== 'all') return false;
+        if (statusFilter === 'paid' || statusFilter === 'overdue') return false;
+        return true;
+      }
       if (planFilter !== 'all' && item.plan !== planFilter) return false;
       if (statusFilter === 'paid' && !item.isPaid) return false;
       if (statusFilter === 'pending' && item.isPaid) return false;
@@ -372,9 +398,7 @@ export function PaymentsTab({
 
   const handleApplyCalculatorDiscount = (
     studentId: string,
-    baseAmount: number,
-    discountPercent: number,
-    finalAmount: number,
+    payload: CalculatorApplyPayload,
   ) => {
     const target = students.find((s) => s.id === studentId);
     if (!target) return;
@@ -382,9 +406,12 @@ export function PaymentsTab({
     const nextBilling: StudentBilling = {
       ...(target.billing || {}),
       plan,
-      baseAmount,
-      discountPercent,
-      finalAmount,
+      packageLessons: payload.packageLessons,
+      installments: payload.installments,
+      packageTotalAmount: payload.packageTotalAmount,
+      baseAmount: payload.baseAmount,
+      discountPercent: payload.discountPercent,
+      finalAmount: payload.finalAmount,
       dueDay: target.billing?.dueDay || 10,
       familyRelation: target.billing?.familyRelation || 'Individual',
     };
@@ -397,7 +424,7 @@ export function PaymentsTab({
       true,
     );
     setCalculatorStudentId(undefined);
-    onNotify(`Desconto de ${discountPercent}% aplicado em ${target.name}!`);
+    onNotify(`Desconto de ${payload.discountPercent}% aplicado em ${target.name}!`);
   };
 
   const copyReminder = async (text: string) => {
@@ -781,6 +808,12 @@ export function PaymentsTab({
                             </div>
 
                             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-stone-500">
+                              <span>{item.student.durationMinutes} min</span>
+                              <span>•</span>
+                              <span className="font-bold text-amber-800 bg-amber-50 border border-amber-200/80 rounded-md px-1.5 py-0.5 text-[11px]">
+                                {formatCurrencyBRL(item.pricePerLesson)}/aula
+                              </span>
+                              <span>•</span>
                               <span>Vence dia {item.dueDay}</span>
                               <span>•</span>
                               <span className="font-bold text-stone-800">
@@ -845,6 +878,45 @@ export function PaymentsTab({
             }
 
             const item = group.members[0];
+            if (!item.hasBilling) {
+              return (
+                <div
+                  key={group.key}
+                  className="rounded-3xl border border-dashed border-stone-300 bg-white p-4 shadow-2xs flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onSelectStudent(item.student.id)}
+                        className="font-bold text-base text-stone-900 hover:text-amber-700 text-left cursor-pointer"
+                      >
+                        {item.student.name}
+                      </button>
+                      <span className="inline-flex items-center rounded-full bg-stone-100 border border-stone-200 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
+                        {item.student.durationMinutes} min
+                      </span>
+                      <span className="inline-flex items-center rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                        Sem plano configurado
+                      </span>
+                    </div>
+                    <p className="text-xs text-stone-500">
+                      Adicione o valor total do pacote e o número de aulas para calcular o valor por aula.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setEditingBillingStudentId(item.student.id)}
+                    className="min-h-[40px] rounded-2xl bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs shrink-0 cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>Configurar pacote e valor</span>
+                  </button>
+                </div>
+              );
+            }
+
             const pkgBadge = formatPackageBadge(item);
             return (
               <div
@@ -872,6 +944,9 @@ export function PaymentsTab({
                       >
                         {item.plan}
                       </span>
+                      <span className="inline-flex items-center rounded-full bg-stone-100 border border-stone-200 px-2 py-0.5 text-[10px] font-semibold text-stone-700">
+                        {item.student.durationMinutes} min
+                      </span>
                       {pkgBadge && (
                         <span className="inline-flex items-center rounded-full bg-stone-100 border border-stone-200 px-2 py-0.5 text-[10px] font-semibold text-stone-700">
                           {pkgBadge}
@@ -891,6 +966,10 @@ export function PaymentsTab({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-stone-500">
+                      <span className="font-bold text-amber-800 bg-amber-50 border border-amber-200/80 rounded-md px-1.5 py-0.5 text-[11px]">
+                        {formatCurrencyBRL(item.pricePerLesson)}/aula
+                      </span>
+                      <span>•</span>
                       <span>Vence dia {item.dueDay}</span>
                       {item.guardianName && (
                         <>
@@ -1010,8 +1089,8 @@ export function PaymentsTab({
         paymentDefaults={paymentDefaults}
         existingGuardians={existingGuardians}
         onClose={() => setEditingBillingStudentId(null)}
-        onSave={(studentId, billing, linkedStudentId) => {
-          onSaveStudentBilling(studentId, billing, linkedStudentId);
+        onSave={(studentId, billing, durationMinutes, linkedStudentId) => {
+          onSaveStudentBilling(studentId, billing, durationMinutes, linkedStudentId);
           setEditingBillingStudentId(null);
         }}
       />

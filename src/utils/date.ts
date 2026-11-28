@@ -82,6 +82,8 @@ export const FAMILY_RELATIONS: FamilyRelation[] = [
 ];
 
 export const DEFAULT_PAYMENT_VALUES: PaymentDefaults = {
+  packageTotal30Min: 1100,
+  packageTotal40Min: 1400,
   lesson30Min: 55,
   lesson40Min: 70,
   packageLessonCount: 20,
@@ -229,6 +231,18 @@ export function formatCurrencyBRL(value: number): string {
   }).format(safe);
 }
 
+export function calculatePricePerLesson(
+  totalAmount: number,
+  lessonCount: number,
+): number {
+  const safeTotal = Number.isFinite(totalAmount) ? Math.max(0, totalAmount) : 0;
+  const safeCount =
+    Number.isFinite(lessonCount) && lessonCount >= 1
+      ? Math.round(lessonCount)
+      : 1;
+  return Math.round((safeTotal / safeCount) * 100) / 100;
+}
+
 export function calculateDiscountedAmount(
   baseAmount: number,
   discountPercent: number,
@@ -274,8 +288,23 @@ export function computePlanPricing(
   installments: number;
   baseAmount: number;
 } {
-  const unitPrice =
+  const defaultLessons =
+    typeof defaults.packageLessonCount === 'number' &&
+    Number.isFinite(defaults.packageLessonCount) &&
+    defaults.packageLessonCount > 0
+      ? Math.round(defaults.packageLessonCount)
+      : 20;
+  const rawDefaultTotal =
+    durationMinutes === 30
+      ? defaults.packageTotal30Min
+      : defaults.packageTotal40Min;
+  const fallbackUnit =
     durationMinutes === 30 ? defaults.lesson30Min : defaults.lesson40Min;
+  const defaultPackageTotal =
+    typeof rawDefaultTotal === 'number' && Number.isFinite(rawDefaultTotal)
+      ? rawDefaultTotal
+      : Math.round(fallbackUnit * defaultLessons * 100) / 100;
+  const unitPrice = calculatePricePerLesson(defaultPackageTotal, defaultLessons);
 
   if (plan === 'Pacote Semestral') {
     const lessons =
@@ -283,8 +312,11 @@ export function computePlanPricing(
       Number.isFinite(packageLessons) &&
       packageLessons > 0
         ? Math.round(packageLessons)
-        : defaults.packageLessonCount || 20;
-    const packageTotalAmount = Math.round(unitPrice * lessons * 100) / 100;
+        : defaultLessons;
+    const packageTotalAmount =
+      lessons === defaultLessons
+        ? defaultPackageTotal
+        : Math.round(unitPrice * lessons * 100) / 100;
     const installments =
       condition === 'À vista'
         ? 1
@@ -303,7 +335,12 @@ export function computePlanPricing(
   }
 
   if (plan === 'Pacote Mensal') {
-    const lessons = 4;
+    const lessons =
+      typeof packageLessons === 'number' &&
+      Number.isFinite(packageLessons) &&
+      packageLessons > 0
+        ? Math.round(packageLessons)
+        : 4;
     const packageTotalAmount = Math.round(unitPrice * lessons * 100) / 100;
     return {
       unitPrice,
