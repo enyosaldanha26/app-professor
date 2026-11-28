@@ -342,22 +342,41 @@ export function DiscountCalculatorModal({
           </div>
 
           {/* Resultado */}
-          <div className="rounded-3xl bg-amber-50/90 border border-amber-200/80 p-4 space-y-2">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-bold text-stone-900">Valor por aula</p>
-                <p className="text-[11px] text-stone-500">
-                  {durationMinutes} min • {parsedLessons} aula(s)
-                </p>
-              </div>
-              <div className="text-right">
+          <div className="rounded-3xl bg-amber-50/90 border border-amber-200/80 p-3.5 sm:p-4 space-y-2.5">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-2xl bg-white/85 border border-amber-200/70 p-2.5 min-w-0">
+                <p className="text-[11px] font-bold text-stone-600">Valor por aula</p>
                 {pctNum > 0 && (
                   <p className="text-[11px] text-stone-400 line-through">
                     {formatCurrencyBRL(unitBase)}
                   </p>
                 )}
-                <p className="text-xl font-extrabold text-amber-800">
+                <p className="text-sm sm:text-base font-extrabold text-amber-900">
                   {formatCurrencyBRL(unitFinal)}
+                </p>
+                <p className="text-[11px] text-stone-500 mt-0.5">
+                  {durationMinutes} min • {parsedLessons} aula(s)
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-white/85 border border-indigo-200/70 p-2.5 min-w-0">
+                <p className="text-[11px] font-bold text-stone-600">
+                  {parsedInstallments > 1
+                    ? `Dividido (${parsedInstallments}x)`
+                    : 'Valor à vista'}
+                </p>
+                {pctNum > 0 && parsedInstallments > 1 && (
+                  <p className="text-[11px] text-stone-400 line-through">
+                    {parsedInstallments}x de {formatCurrencyBRL(baseInstallment)}
+                  </p>
+                )}
+                <p className="text-sm sm:text-base font-extrabold text-indigo-900">
+                  {parsedInstallments > 1
+                    ? `${parsedInstallments}x de ${formatCurrencyBRL(finalInstallment)}`
+                    : formatCurrencyBRL(finalInstallment)}
+                </p>
+                <p className="text-[11px] text-stone-500 mt-0.5">
+                  {parsedInstallments > 1 ? 'Parcela mensal' : 'Pagamento único'}
                 </p>
               </div>
             </div>
@@ -377,14 +396,6 @@ export function DiscountCalculatorModal({
                   {formatCurrencyBRL(finalTotalNum)}
                 </span>
               </div>
-              {parsedInstallments > 1 && (
-                <div className="flex items-center justify-between text-stone-700">
-                  <span>Parcela ({parsedInstallments}x)</span>
-                  <span className="font-bold text-stone-900">
-                    {formatCurrencyBRL(finalInstallment)}
-                  </span>
-                </div>
-              )}
             </div>
           </div>
 

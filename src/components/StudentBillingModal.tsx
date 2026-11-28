@@ -448,48 +448,61 @@ export function StudentBillingModal({
             </div>
           </div>
 
-          {/* Resultado automático: Valor por aula + Parcela + Total */}
-          <div className="rounded-3xl bg-amber-50 border border-amber-200/90 p-4 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <p className="text-xs font-bold text-stone-800">Valor por aula</p>
-                <p className="text-[11px] text-stone-500">
-                  {durationMinutes} min • {effectiveLessons}{' '}
-                  {effectiveLessons === 1 ? 'aula' : 'aulas'}
-                </p>
-              </div>
-              <div className="text-right">
+          {/* Resultado automático: Valor por aula + Dividido + Total */}
+          <div className="rounded-3xl bg-amber-50 border border-amber-200/90 p-3.5 sm:p-4 space-y-2.5">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-2xl bg-white/85 border border-amber-200/70 p-2.5 min-w-0">
+                <p className="text-[11px] font-bold text-stone-600">Valor por aula</p>
                 {discountNum > 0 && (
                   <p className="text-[11px] text-stone-400 line-through">
                     {formatCurrencyBRL(unitPriceBase)}
                   </p>
                 )}
-                <p className="text-xl font-extrabold text-amber-900">
+                <p className="text-sm sm:text-base font-extrabold text-amber-900">
                   {formatCurrencyBRL(unitPriceFinal)}
+                </p>
+                <p className="text-[11px] text-stone-500 mt-0.5">
+                  {durationMinutes} min • {effectiveLessons}{' '}
+                  {effectiveLessons === 1 ? 'aula' : 'aulas'}
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-white/85 border border-indigo-200/70 p-2.5 min-w-0">
+                <p className="text-[11px] font-bold text-stone-600">
+                  {effectiveInstallments > 1
+                    ? `Dividido (${effectiveInstallments}x)`
+                    : 'Valor da cobrança'}
+                </p>
+                {discountNum > 0 && (
+                  <p className="text-[11px] text-stone-400 line-through">
+                    {effectiveInstallments > 1
+                      ? `${effectiveInstallments}x de ${formatCurrencyBRL(baseInstallmentAmount)}`
+                      : formatCurrencyBRL(baseInstallmentAmount)}
+                  </p>
+                )}
+                <p className="text-sm sm:text-base font-extrabold text-indigo-900">
+                  {effectiveInstallments > 1
+                    ? `${effectiveInstallments}x de ${formatCurrencyBRL(finalInstallmentAmount)}`
+                    : formatCurrencyBRL(finalInstallmentAmount)}
+                </p>
+                <p className="text-[11px] text-stone-500 mt-0.5">
+                  {effectiveInstallments > 1
+                    ? 'Parcela mensal'
+                    : plan === 'Aula Individual'
+                      ? 'Por aula'
+                      : 'Pagamento único'}
                 </p>
               </div>
             </div>
 
-            <div className="pt-2 border-t border-amber-200/70 space-y-1 text-xs">
-              <div className="flex items-center justify-between text-stone-700">
-                <span>
-                  {effectiveInstallments > 1
-                    ? `Valor da parcela (${effectiveInstallments}x)`
-                    : 'Valor da cobrança'}
-                </span>
+            {effectiveInstallments > 1 && (
+              <div className="pt-2 border-t border-amber-200/70 flex items-center justify-between text-xs text-stone-700">
+                <span>Total do pacote</span>
                 <span className="font-extrabold text-stone-900">
-                  {formatCurrencyBRL(finalInstallmentAmount)}
+                  {formatCurrencyBRL(finalPackageTotal)}
                 </span>
               </div>
-              {effectiveInstallments > 1 && (
-                <div className="flex items-center justify-between text-stone-600">
-                  <span>Total do pacote</span>
-                  <span className="font-bold text-stone-900">
-                    {formatCurrencyBRL(finalPackageTotal)}
-                  </span>
-                </div>
-              )}
-            </div>
+            )}
           </div>
 
           {otherStudents.length > 0 && (

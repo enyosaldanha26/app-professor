@@ -352,49 +352,118 @@ export function PaymentRecordModal({
 interface FamilyPaymentModalProps {
   isOpen: boolean;
   familyLabel: string;
+  memberNames: string[];
   memberCount: number;
   monthKey: string;
-  totalAmount: number;
-  allCurrentlyPaid: boolean;
+  semesterMonths: string[];
+  semesterLabel: string;
+  expectedAmount: number;
+  initialStatus?: 'paid' | 'pending';
+  initialPaidAt?: string;
+  initialAmountPaid?: number;
+  initialPaymentMethod?: PaymentMethod;
+  initialNote?: string;
+  isCashSemesterPackage?: boolean;
   onClose: () => void;
   onConfirm: (
     targetStatus: 'paid' | 'pending',
     paidAt: string,
+    totalAmountPaid: number,
     paymentMethod?: PaymentMethod,
+    note?: string,
+    coverRemainingSemesterMonths?: string[],
   ) => void;
+  onCopyReceipt: (text: string) => void;
 }
 
 export function FamilyPaymentModal({
   isOpen,
   familyLabel,
+  memberNames,
   memberCount,
   monthKey,
-  totalAmount,
-  allCurrentlyPaid,
+  semesterMonths,
+  semesterLabel,
+  expectedAmount,
+  initialStatus,
+  initialPaidAt,
+  initialAmountPaid,
+  initialPaymentMethod,
+  initialNote,
+  isCashSemesterPackage = false,
   onClose,
   onConfirm,
+  onCopyReceipt,
 }: FamilyPaymentModalProps) {
   const [status, setStatus] = useState<'paid' | 'pending'>('paid');
   const [paidAt, setPaidAt] = useState<string>(() => getTodayLocalISO());
+  const [amountText, setAmountText] = useState<string>('0');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | undefined>(undefined);
+  const [note, setNote] = useState<string>('');
+  const [coverRemainingSemester, setCoverRemainingSemester] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
-    setStatus('paid');
-    setPaidAt(getTodayLocalISO());
-    setPaymentMethod(undefined);
-  }, [isOpen, monthKey, allCurrentlyPaid]);
+    setStatus(initialStatus === 'paid' ? 'paid' : 'paid');
+    setPaidAt(initialPaidAt || getTodayLocalISO());
+    setAmountText(
+      String(typeof initialAmountPaid === 'number' ? initialAmountPaid : expectedAmount),
+    );
+    setPaymentMethod(initialPaymentMethod);
+    setNote(initialNote || '');
+    setCoverRemainingSemester(false);
+  }, [
+    isOpen,
+    monthKey,
+    expectedAmount,
+    initialStatus,
+    initialPaidAt,
+    initialAmountPaid,
+    initialPaymentMethod,
+    initialNote,
+  ]);
 
   if (!isOpen) return null;
 
+  const currentIdx = semesterMonths.indexOf(monthKey);
+  const remainingMonths =
+    currentIdx >= 0 ? semesterMonths.slice(currentIdx + 1) : [];
+
+  const parsedAmount = Math.max(
+    0,
+    Math.round((Number(amountText.replace(',', '.')) || 0) * 100) / 100,
+  );
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onConfirm(status, paidAt || getTodayLocalISO(), paymentMethod);
+    const coverMonths =
+      status === 'paid' &&
+      coverRemainingSemester &&
+      isCashSemesterPackage &&
+      remainingMonths.length > 0
+        ? remainingMonths
+        : undefined;
+    onConfirm(
+      status,
+      paidAt || getTodayLocalISO(),
+      parsedAmount,
+      paymentMethod,
+      note.trim() || undefined,
+      coverMonths,
+    );
+  };
+
+  const handleCopyFamilyReceipt = () => {
+    const effectiveDate = formatDateBR(paidAt || getTodayLocalISO());
+    const methodPart = paymentMethod ? ` via ${paymentMethod}` : '';
+    const membersPart = memberNames.length > 0 ? ` (${memberNames.join(' e ')})` : '';
+    const receipt = `Recibo — ${familyLabel}${membersPart}: Pagamento referente a ${formatMonthLabelBR(monthKey)} (${formatCurrencyBRL(parsedAmount)})${methodPart}, pago em ${effectiveDate}. Obrigado!`;
+    onCopyReceipt(receipt);
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-stone-950/50 backdrop-blur-xs sm:p-4">
-      <div className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-xl border border-stone-200 overflow-hidden">
+      <div className="w-full max-w-md max-h-[92dvh] bg-white rounded-t-3xl sm:rounded-3xl shadow-xl border border-stone-200 flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-5 py-4 border-b border-stone-100">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
@@ -419,13 +488,13 @@ export function FamilyPaymentModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          <div className="rounded-2xl bg-stone-50 border border-stone-200/80 px-3.5 py-2.5 flex items-center justify-between text-xs">
+        <form onSubmit={handleSubmit} className="overflow-y-auto p-5 space-y-4">
+          <div className="rounded-2xl bg-stone-50 border border-stone-200/80 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
             <span className="text-stone-600 font-medium">
-              {memberCount} {memberCount === 1 ? 'aluno' : 'alunos'}
+              {semesterLabel} • {memberCount} {memberCount === 1 ? 'aluno' : 'alunos'}
             </span>
-            <span className="font-extrabold text-stone-900">
-              Total: {formatCurrencyBRL(totalAmount)}
+            <span className="font-extrabold text-stone-900 shrink-0">
+              Previsto: {formatCurrencyBRL(expectedAmount)}
             </span>
           </div>
 
@@ -461,16 +530,31 @@ export function FamilyPaymentModal({
 
           {status === 'paid' && (
             <>
-              <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">
-                  Data do pagamento
-                </label>
-                <input
-                  type="date"
-                  value={paidAt}
-                  onChange={(e) => setPaidAt(e.target.value)}
-                  className="w-full min-h-[44px] rounded-2xl border border-stone-200 px-3.5 py-2 text-base sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-amber-500"
-                />
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    Data do pagamento
+                  </label>
+                  <input
+                    type="date"
+                    value={paidAt}
+                    onChange={(e) => setPaidAt(e.target.value)}
+                    className="w-full min-h-[44px] rounded-2xl border border-stone-200 px-3 py-2 text-base sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700 mb-1">
+                    Valor total pago (R$)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={amountText}
+                    onChange={(e) => setAmountText(e.target.value)}
+                    className="w-full min-h-[44px] rounded-2xl border border-stone-200 px-3 py-2 text-base sm:text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
               </div>
 
               <div>
@@ -502,6 +586,43 @@ export function FamilyPaymentModal({
                   })}
                 </div>
               </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  Observação (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Ex: Parcela 2/6 da família, desconto irmão..."
+                  className="w-full min-h-[44px] rounded-2xl border border-stone-200 px-3.5 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
+              {isCashSemesterPackage && remainingMonths.length > 0 && (
+                <label className="flex items-start gap-2.5 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 p-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={coverRemainingSemester}
+                    onChange={(e) => setCoverRemainingSemester(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-indigo-600 rounded shrink-0"
+                  />
+                  <span className="text-xs text-stone-700 leading-snug">
+                    Marcar os demais meses do semestre ({remainingMonths.map(formatShortMonthPT).join(', ')}) como{' '}
+                    <strong>quitados (À vista)</strong>
+                  </span>
+                </label>
+              )}
+
+              <button
+                type="button"
+                onClick={handleCopyFamilyReceipt}
+                className="w-full min-h-[40px] rounded-2xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5 text-amber-600" />
+                <span>Copiar recibo da família para WhatsApp</span>
+              </button>
             </>
           )}
 
