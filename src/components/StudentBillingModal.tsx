@@ -68,6 +68,7 @@ export function StudentBillingModal({
   const [paymentCondition, setPaymentCondition] = useState<PaymentCondition>('6x');
   const [remainingMonthsText, setRemainingMonthsText] = useState<string>('4');
   const [discountText, setDiscountText] = useState<string>('0');
+  const [siblingAutoApplied, setSiblingAutoApplied] = useState(false);
   const [dueDayText, setDueDayText] = useState<string>('10');
   const [guardianName, setGuardianName] = useState<string>('');
   const [familyRelation, setFamilyRelation] = useState<FamilyRelation>('Individual');
@@ -142,6 +143,7 @@ export function StudentBillingModal({
     setPaymentCondition(currentCondition);
     setRemainingMonthsText(String(currentRemaining));
     setDiscountText(String(student.billing?.discountPercent ?? 0));
+    setSiblingAutoApplied(false);
     setDueDayText(String(student.billing?.dueDay || 10));
     setGuardianName(student.billing?.guardianName || '');
     setFamilyRelation(student.billing?.familyRelation || 'Individual');
@@ -336,6 +338,11 @@ export function StudentBillingModal({
     }
     if (familyRelation === 'Individual') {
       setFamilyRelation('Irmãos');
+    }
+    const defaultSiblingDiscount = paymentDefaults.siblingDiscountPercent || 0;
+    if (defaultSiblingDiscount > 0 && parseNumInput(discountText) === 0) {
+      setDiscountText(String(defaultSiblingDiscount));
+      setSiblingAutoApplied(true);
     }
   };
 
@@ -603,16 +610,43 @@ export function StudentBillingModal({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                Desconto (%)
-              </label>
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <label className="block text-xs font-semibold text-stone-700">
+                  Desconto (%)
+                </label>
+                {siblingAutoApplied ? (
+                  <span className="text-[10px] font-bold text-emerald-700">
+                    Irmãos auto
+                  </span>
+                ) : (
+                  (linkedStudentId || familyRelation === 'Irmãos') &&
+                  (paymentDefaults.siblingDiscountPercent || 0) > 0 &&
+                  discountNum === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDiscountText(
+                          String(paymentDefaults.siblingDiscountPercent || 0),
+                        );
+                        setSiblingAutoApplied(true);
+                      }}
+                      className="text-[10px] font-bold text-amber-700 hover:underline cursor-pointer"
+                    >
+                      Aplicar {paymentDefaults.siblingDiscountPercent}%
+                    </button>
+                  )
+                )}
+              </div>
               <input
                 type="number"
                 min={0}
                 max={100}
                 step="0.5"
                 value={discountText}
-                onChange={(e) => setDiscountText(e.target.value)}
+                onChange={(e) => {
+                  setDiscountText(e.target.value);
+                  setSiblingAutoApplied(false);
+                }}
                 className="w-full min-h-[44px] rounded-2xl border border-stone-200 px-3.5 py-2 text-base sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
               />
             </div>
@@ -743,7 +777,19 @@ export function StudentBillingModal({
                     key={rel}
                     type="button"
                     aria-pressed={selected}
-                    onClick={() => setFamilyRelation(rel)}
+                    onClick={() => {
+                      setFamilyRelation(rel);
+                      const defaultSiblingDiscount =
+                        paymentDefaults.siblingDiscountPercent || 0;
+                      if (
+                        rel === 'Irmãos' &&
+                        defaultSiblingDiscount > 0 &&
+                        parseNumInput(discountText) === 0
+                      ) {
+                        setDiscountText(String(defaultSiblingDiscount));
+                        setSiblingAutoApplied(true);
+                      }
+                    }}
                     className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
                       selected
                         ? 'bg-stone-900 text-white border-stone-900'

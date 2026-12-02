@@ -5,6 +5,8 @@ import {
   CheckCircle2,
   Clock,
   Edit3,
+  ExternalLink,
+  MessageCircle,
   Music,
   RotateCcw,
   Sparkles,
@@ -13,6 +15,8 @@ import {
 } from 'lucide-react';
 import type { Song, Student } from '../types';
 import {
+  buildWhatsAppUrl,
+  formatCapoLabel,
   formatChordCountLabel,
   formatDateBR,
   formatMonthLabelBR,
@@ -23,6 +27,7 @@ import {
   getInstrumentStyles,
   getPerformanceStyles,
   getStudentAge,
+  normalizeExternalUrl,
 } from '../utils/date';
 
 interface StudentProfileModalProps {
@@ -164,7 +169,7 @@ export function StudentProfileModal({
               </div>
             </div>
 
-            {(student.birthDate || student.startedMonth) && (
+            {(student.birthDate || student.startedMonth || student.whatsapp) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-stone-200/70">
                 {student.birthDate && (
                   <div>
@@ -186,6 +191,22 @@ export function StudentProfileModal({
                       {formatMonthLabelBR(student.startedMonth)}
                       {tenureLabel ? ` (${tenureLabel})` : ''}
                     </p>
+                  </div>
+                )}
+                {student.whatsapp && (
+                  <div className="sm:col-span-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+                      WhatsApp
+                    </p>
+                    <a
+                      href={buildWhatsAppUrl(student.whatsapp, `Olá! Tudo bem?`)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs font-bold text-emerald-700 hover:underline mt-0.5 inline-flex items-center gap-1"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{student.whatsapp}</span>
+                    </a>
                   </div>
                 )}
               </div>
@@ -223,6 +244,13 @@ export function StudentProfileModal({
                     {activeEntries.map((entry) => {
                       const song = songMap.get(entry.songId);
                       if (!song) return null;
+                      const effectiveKey = entry.customKey || song.musicalKey || '';
+                      const effectiveCapo =
+                        typeof entry.customCapo === 'number'
+                          ? entry.customCapo
+                          : song.capo;
+                      const capoLabel = formatCapoLabel(effectiveCapo);
+                      const refUrl = normalizeExternalUrl(song.referenceUrl);
 
                       return (
                         <div
@@ -239,21 +267,44 @@ export function StudentProfileModal({
                                   {entry.guitarRole}
                                 </span>
                               )}
+                              {effectiveKey && (
+                                <span className="inline-flex items-center rounded-md bg-sky-50 border border-sky-200 px-1.5 py-0.5 text-[10px] font-bold text-sky-800">
+                                  Tom: {effectiveKey}
+                                </span>
+                              )}
+                              {capoLabel && (
+                                <span className="inline-flex items-center rounded-md bg-violet-50 border border-violet-200 px-1.5 py-0.5 text-[10px] font-bold text-violet-800">
+                                  {capoLabel}
+                                </span>
+                              )}
                               <span className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200/80 rounded-lg px-2 py-0.5">
                                 {formatDateBR(entry.startedAt)} ({formatWeeksLabel(entry.startedAt)})
                               </span>
                             </div>
-                            <p className="text-[11px] text-stone-500">
-                              {[
-                                song.instruments.join(' / '),
-                                song.level,
-                                song.strumming ? `Batida: ${song.strumming}` : '',
-                                formatChordCountLabel(song.chordCount),
-                                song.hasBarre ? 'Pestana' : '',
-                              ]
-                                .filter(Boolean)
-                                .join(' • ')}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-[11px] text-stone-500">
+                                {[
+                                  song.instruments.join(' / '),
+                                  song.level,
+                                  song.strumming ? `Batida: ${song.strumming}` : '',
+                                  formatChordCountLabel(song.chordCount),
+                                  song.hasBarre ? 'Pestana' : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' • ')}
+                              </p>
+                              {refUrl && (
+                                <a
+                                  href={refUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-0.5 text-[11px] font-bold text-indigo-700 hover:underline"
+                                >
+                                  <ExternalLink className="w-3 h-3" />
+                                  <span>Cifra / Vídeo</span>
+                                </a>
+                              )}
+                            </div>
                           </div>
 
                           <button

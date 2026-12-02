@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
+  Cake,
   ChevronRight,
   Clock,
+  MessageCircle,
   Music,
   Plus,
   Search,
@@ -13,10 +15,13 @@ import type { InstrumentType, Song, Student } from '../types';
 import {
   DAYS_OF_WEEK,
   INSTRUMENT_TYPES,
+  buildWhatsAppUrl,
   formatSongLabel,
   formatTimeBR,
   getInstrumentStyles,
   getStudentAge,
+  getUpcomingBirthdays,
+  isLessonPresent,
 } from '../utils/date';
 
 interface StudentsTabProps {
@@ -27,6 +32,8 @@ interface StudentsTabProps {
   onLoadSamples: () => void;
 }
 
+type StudentListFilter = 'all' | InstrumentType | 'pendingContent';
+
 export function StudentsTab({
   students,
   songs,
@@ -35,14 +42,31 @@ export function StudentsTab({
   onLoadSamples,
 }: StudentsTabProps) {
   const [search, setSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'all' | InstrumentType>('all');
+  const [typeFilter, setTypeFilter] = useState<StudentListFilter>('all');
 
   const songMap = useMemo(() => new Map(songs.map((s) => [s.id, s])), [songs]);
+  const upcomingBirthdays = useMemo(
+    () => getUpcomingBirthdays(students, 7),
+    [students],
+  );
+  const pendingContentStudentIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const s of students) {
+      if ((s.history || []).some((rec) => isLessonPresent(rec) && rec.contentPending)) {
+        ids.add(s.id);
+      }
+    }
+    return ids;
+  }, [students]);
 
   const filteredStudents = useMemo(() => {
     const query = search.trim().toLowerCase();
     const list = students.filter((student) => {
-      if (typeFilter !== 'all' && !student.lessonTypes.includes(typeFilter)) return false;
+      if (typeFilter === 'pendingContent') {
+        if (!pendingContentStudentIds.has(student.id)) return false;
+      } else if (typeFilter !== 'all' && !student.lessonTypes.includes(typeFilter)) {
+        return false;
+      }
       if (query) {
         const hay = `${student.name} ${student.lessonTypes.join(' ')} ${student.dayOfWeek}`.toLowerCase();
         if (!hay.includes(query)) return false;
@@ -55,7 +79,7 @@ export function StudentsTab({
       if (dayDiff !== 0) return dayDiff;
       return a.time.localeCompare(b.time);
     });
-  }, [students, search, typeFilter]);
+  }, [students, search, typeFilter, pendingContentStudentIds]);
 
   return (
     <div className="space-y-4">
@@ -79,6 +103,55 @@ export function StudentsTab({
           <span>Adicionar</span>
         </button>
       </div>
+
+      {/* Lembrete de aniversariantes da semana */}
+      {upcomingBirthdays.length > 0 && (
+        <div className="rounded-3xl bg-amber-50/90 border border-amber-200 px-3.5 py-3 space-y-2 shadow-2xs">
+          <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-900">
+            <Cake className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>Aniversariantes da semana</span>
+          </div>
+          <div className="space-y-1.5">
+            {upcomingBirthdays.map(({ student, daysUntil, turningAge, dayMonthBR }) => {
+              const firstName = student.name.split(' ')[0];
+              const msg = `Feliz aniversário, ${firstName}! Tudo de bom e muita música pra você! 🎸🎂`;
+              return (
+                <div
+                  key={student.id}
+                  className="flex items-center justify-between gap-2 rounded-2xl bg-white/85 border border-amber-200/70 px-3 py-2"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectStudent(student.id)}
+                    className="min-w-0 text-left cursor-pointer"
+                  >
+                    <p className="text-xs font-bold text-stone-900 truncate">
+                      {student.name}
+                      {turningAge > 0 ? ` • ${turningAge} anos` : ''}
+                    </p>
+                    <p className="text-[11px] font-semibold text-amber-800">
+                      {daysUntil === 0
+                        ? `Aniversário hoje! (${dayMonthBR})`
+                        : daysUntil === 1
+                          ? `Amanhã (${dayMonthBR})`
+                          : `Em ${daysUntil} dias (${dayMonthBR})`}
+                    </p>
+                  </button>
+                  <a
+                    href={buildWhatsAppUrl(student.whatsapp, msg)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[30px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                  >
+                    <MessageCircle className="w-3 h-3" />
+                    <span>Parabéns</span>
+                  </a>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Busca e Filtro por Tipo */}
       {students.length > 0 && (
@@ -123,6 +196,19 @@ export function StudentsTab({
                 </button>
               );
             })}
+            {pendingContentStudentIds.size > 0 && (
+              <button
+                type="button"
+                onClick={() => setTypeFilter('pendingContent')}
+                className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold border shrink-0 cursor-pointer ${
+                  typeFilter === 'pendingContent'
+                    ? 'bg-amber-600 text-white border-amber-600'
+                    : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                }`}
+              >
+                Conteúdo pendente ({pendingContentStudentIds.size})
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -188,6 +274,13 @@ export function StudentsTab({
             const activeSongs = activeEntries
               .map((entry) => songMap.get(entry.songId))
               .filter((s): s is Song => Boolean(s));
+            const hasContentPending = pendingContentStudentIds.has(student.id);
+            const hasPendingMakeup = (student.history || []).some(
+              (rec) =>
+                rec.attendance === 'missed' &&
+                rec.makeupEligibility === 'eligible' &&
+                !rec.makeupCompletedDate,
+            );
 
             return (
               <button
@@ -217,6 +310,16 @@ export function StudentsTab({
                         </span>
                       );
                     })}
+                    {hasContentPending && (
+                      <span className="inline-flex items-center rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                        Conteúdo pendente
+                      </span>
+                    )}
+                    {hasPendingMakeup && (
+                      <span className="inline-flex items-center rounded-full bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10px] font-bold text-sky-800">
+                        Reposição
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-600">

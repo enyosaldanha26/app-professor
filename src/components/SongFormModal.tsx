@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Check, Music, X } from 'lucide-react';
+import { Check, Link2, Music, X } from 'lucide-react';
 import type { Song, SongInstrument, SongLevel } from '../types';
 import {
+  CAPO_OPTIONS,
   CHORD_COUNT_OPTIONS,
+  MUSICAL_KEYS,
   SONG_INSTRUMENTS,
   SONG_LEVELS,
   STRUMMING_PATTERNS,
+  normalizeExternalUrl,
 } from '../utils/date';
 
 export interface SongFormValues {
@@ -17,6 +20,9 @@ export interface SongFormValues {
   chords: string;
   strumming: string;
   hasBarre: boolean;
+  musicalKey: string;
+  capo: number | null;
+  referenceUrl: string;
   notes: string;
 }
 
@@ -45,6 +51,9 @@ export function SongFormModal({
   const [strumming, setStrumming] = useState('');
   const [customStrumming, setCustomStrumming] = useState('');
   const [hasBarre, setHasBarre] = useState(false);
+  const [musicalKey, setMusicalKey] = useState('');
+  const [capo, setCapo] = useState<number | null>(null);
+  const [referenceUrl, setReferenceUrl] = useState('');
   const [level, setLevel] = useState<SongLevel>('Fácil');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -77,6 +86,13 @@ export function SongFormModal({
       }
 
       setHasBarre(Boolean(initialSong.hasBarre));
+      setMusicalKey(initialSong.musicalKey || '');
+      setCapo(
+        typeof initialSong.capo === 'number' && initialSong.capo >= 1
+          ? initialSong.capo
+          : null,
+      );
+      setReferenceUrl(initialSong.referenceUrl || '');
       setLevel(initialSong.level || 'Fácil');
       setNotes(initialSong.notes || '');
     } else {
@@ -88,6 +104,9 @@ export function SongFormModal({
       setStrumming('');
       setCustomStrumming('');
       setHasBarre(false);
+      setMusicalKey('');
+      setCapo(null);
+      setReferenceUrl('');
       setLevel('Fácil');
       setNotes('');
     }
@@ -134,6 +153,9 @@ export function SongFormModal({
         chords: hasViolao ? chords.trim() : '',
         strumming: hasViolao ? finalStrumming : '',
         hasBarre: hasViolao ? hasBarre : false,
+        musicalKey: musicalKey.trim(),
+        capo,
+        referenceUrl: normalizeExternalUrl(referenceUrl),
         notes: notes.trim(),
       },
       initialSong?.id,
@@ -380,6 +402,61 @@ export function SongFormModal({
             </div>
           </div>
 
+          {/* Tom, Capotraste e Link da Cifra/Vídeo */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+                Tom original (opcional)
+              </label>
+              <select
+                value={musicalKey}
+                onChange={(e) => setMusicalKey(e.target.value)}
+                className="w-full min-h-[44px] rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-base sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
+              >
+                <option value="">Não informado</option>
+                {MUSICAL_KEYS.map((k) => (
+                  <option key={k} value={k}>
+                    {k}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 mb-1.5">
+                Capotraste (opcional)
+              </label>
+              <select
+                value={capo ?? ''}
+                onChange={(e) =>
+                  setCapo(e.target.value ? Number(e.target.value) : null)
+                }
+                className="w-full min-h-[44px] rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-base sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
+              >
+                <option value="">Sem capo</option>
+                {CAPO_OPTIONS.map((fret) => (
+                  <option key={fret} value={fret}>
+                    {fret}ª casa
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="flex items-center gap-1.5 text-xs font-semibold text-stone-700 mb-1.5">
+              <Link2 className="w-3.5 h-3.5 text-amber-600" />
+              <span>Link da cifra / vídeo (opcional)</span>
+            </label>
+            <input
+              type="text"
+              inputMode="url"
+              value={referenceUrl}
+              onChange={(e) => setReferenceUrl(e.target.value)}
+              placeholder="Ex: https://www.cifraclub.com.br/... ou YouTube"
+              className="w-full min-h-[44px] rounded-2xl border border-stone-200 px-3.5 py-2 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+            />
+          </div>
+
           <div>
             <label className="block text-xs font-semibold text-stone-700 mb-1.5">
               Observações (opcional)
@@ -388,7 +465,7 @@ export function SongFormModal({
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Ex: Capotraste na 2ª casa, solo introdutório..."
+              placeholder="Ex: Solo introdutório, dedilhado no refrão..."
               className="w-full rounded-2xl border border-stone-200 px-3.5 py-2.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
             />
           </div>

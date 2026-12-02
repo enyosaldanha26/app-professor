@@ -6,13 +6,15 @@ import {
   Cloud,
   CloudOff,
   Loader2,
+  Moon,
   Music,
   Music2,
   Smartphone,
+  Sun,
   Users,
   Wallet,
 } from 'lucide-react';
-import type { ActiveTab, SyncStatus } from '../types';
+import type { ActiveTab, AppTheme, SyncStatus } from '../types';
 
 interface LayoutProps {
   activeTab: ActiveTab;
@@ -22,6 +24,8 @@ interface LayoutProps {
   songCount: number;
   user: User | null;
   syncStatus: SyncStatus;
+  theme: AppTheme;
+  onToggleTheme: () => void;
   onOpenAccount: () => void;
   children: ReactNode;
 }
@@ -82,6 +86,8 @@ export function Layout({
   songCount,
   user,
   syncStatus,
+  theme,
+  onToggleTheme,
   onOpenAccount,
   children,
 }: LayoutProps) {
@@ -145,9 +151,24 @@ export function Layout({
         </nav>
 
         <div className="p-3 border-t border-stone-100 space-y-2.5">
-          <div className="px-2 flex items-center justify-between">
+          <div className="px-2 flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-stone-400">Armazenamento</span>
-            <SyncBadge syncStatus={syncStatus} isCloud={isCloud} />
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                aria-label={theme === 'dark' ? 'Ativar modo claro' : 'Ativar modo escuro'}
+                title={theme === 'dark' ? 'Modo claro' : 'Modo escuro'}
+                className="w-7 h-7 rounded-full border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-600 flex items-center justify-center cursor-pointer transition"
+              >
+                {theme === 'dark' ? (
+                  <Sun className="w-3.5 h-3.5 text-amber-400" />
+                ) : (
+                  <Moon className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <SyncBadge syncStatus={syncStatus} isCloud={isCloud} />
+            </div>
           </div>
 
           <button
@@ -191,8 +212,21 @@ export function Layout({
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <SyncBadge syncStatus={syncStatus} isCloud={isCloud} />
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? 'Ativar modo claro' : 'Ativar modo escuro'}
+              title={theme === 'dark' ? 'Modo claro' : 'Modo escuro'}
+              className="w-8 h-8 rounded-full border border-stone-200 bg-white hover:bg-stone-100 text-stone-600 flex items-center justify-center cursor-pointer transition"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4 text-amber-400" />
+              ) : (
+                <Moon className="w-4 h-4" />
+              )}
+            </button>
             <button
               type="button"
               onClick={onOpenAccount}

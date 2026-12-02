@@ -12,9 +12,12 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
+  Copy,
   Edit3,
+  ExternalLink,
   History,
   ListMusic,
+  MessageCircle,
   Minus,
   Play,
   Plus,
@@ -26,26 +29,37 @@ import {
 import type {
   GuitarRole,
   LessonRecord,
+  MakeupEligibility,
+  MakeupReason,
   Song,
   SongPerformance,
   Student,
   StudentSongProgress,
 } from '../types';
 import {
+  CAPO_OPTIONS,
   GUITAR_ROLES,
+  MAKEUP_REASONS,
+  MUSICAL_KEYS,
+  buildWhatsAppUrl,
   createId,
+  formatCapoLabel,
   formatChordCountLabel,
   formatDateBR,
+  formatDayMonthBR,
   formatSongLabel,
   formatTimeBR,
   formatTimeWithTeacher,
   formatWeeksLabel,
+  getCurrentMonthKey,
   getInstrumentStyles,
+  getPackageLessonProgress,
   getPerformanceStyles,
   getSongLevelStyles,
   getStudentAge,
   getTodayLocalISO,
   isLessonPresent,
+  normalizeExternalUrl,
 } from '../utils/date';
 import { CompleteSongModal } from './CompleteSongModal';
 import { StudentProfileModal } from './StudentProfileModal';
@@ -53,6 +67,7 @@ import { StudentProfileModal } from './StudentProfileModal';
 interface StudentDetailViewProps {
   student: Student;
   songs: Song[];
+  defaultPackageLessons?: number;
   onBack: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -66,6 +81,7 @@ interface StudentDetailViewProps {
 export function StudentDetailView({
   student,
   songs,
+  defaultPackageLessons = 20,
   onBack,
   onEdit,
   onDelete,
@@ -79,6 +95,11 @@ export function StudentDetailView({
   const [isEditingNext, setIsEditingNext] = useState(false);
   const [isEditingFuture, setIsEditingFuture] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [showLessonSummary, setShowLessonSummary] = useState(false);
+  const [isSchedulingMakeup, setIsSchedulingMakeup] = useState(false);
+  const [makeupDateInput, setMakeupDateInput] = useState<string>(() =>
+    getTodayLocalISO(),
+  );
   const [nextSongInput, setNextSongInput] = useState('');
   const [futureSongInput, setFutureSongInput] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -91,6 +112,8 @@ export function StudentDetailView({
     setIsEditingNext(false);
     setIsEditingFuture(false);
     setIsProfileOpen(false);
+    setShowLessonSummary(false);
+    setIsSchedulingMakeup(false);
     setConfirmDelete(false);
     setNextSongInput('');
     setFutureSongInput('');
@@ -161,6 +184,130 @@ export function StudentDetailView({
     () => student.history.filter((rec) => rec.attendance === 'missed').length,
     [student.history],
   );
+  const packageProgress = useMemo(
+    () =>
+      getPackageLessonProgress(
+        student,
+        lessonDate ? lessonDate.slice(0, 7) : getCurrentMonthKey(),
+        defaultPackageLessons,
+      ),
+    [student, lessonDate, defaultPackageLessons],
+  );
+
+  const lessonSummaryText = useMemo(() => {
+    const firstName = student.name.split(' ')[0];
+    const targetDate = formatDateBR(lessonDate || getTodayLocalISO());
+    const lines: string[] = [
+      `Olá! Resumo da aula de ${firstName} (${targetDate}):`,
+    ];
+
+    if (activeProgress.length > 0) {
+      const musicList = activeProgress
+        .map((entry) => {
+          const s = songMap.get(entry.songId);
+          if (!s) return '';
+          const effKey = entry.customKey || s.musicalKey;
+          const effCapo =
+            typeof entry.customCapo === 'number' ? entry.customCapo : s.capo;
+          const extras = [
+            effKey ? `Tom: ${effKey}` : '',
+            formatCapoLabel(effCapo),
+            entry.guitarRole || '',
+          ]
+            .filter(Boolean)
+            .join(', ');
+          return extras ? `${formatSongLabel(s)} (${extras})` : formatSongLabel(s);
+        })
+        .filter(Boolean);
+      if (musicList.length > 0) {
+        lines.push(`• Músicas trabalhadas: ${musicList.join('; ')}`);
+      }
+    }
+
+    if (student.lessonNotes.trim()) {
+      lines.push(`• O que praticar / anotações: ${student.lessonNotes.trim()}`);
+    }
+
+    if (!student.nextLessonNothingNew) {
+      const nextParts: string[] = [];
+      if (student.nextLessonToLearn.length > 0) {
+        nextParts.push(student.nextLessonToLearn.join(', '));
+      }
+      if (nextSongsFromLibrary.length > 0) {
+        nextParts.push(nextSongsFromLibrary.map(formatSongLabel).join(', '));
+      }
+      if (nextParts.length > 0) {
+        lines.push(`• Próxima aula: ${nextParts.join('; ')}`);
+      }
+      if (student.nextLessonNotes.trim()) {
+        lines.push(`• Lembrete: ${student.nextLessonNotes.trim()}`);
+      }
+    } else {
+      lines.push('• Próxima aula: Continuar com o mesmo repertório.');
+    }
+
+    lines.push('Bons treinos! 🎸');
+    return lines.join('\n');
+  }, [
+    student.name,
+    student.lessonNotes,
+    student.nextLessonNothingNew,
+    student.nextLessonToLearn,
+    student.nextLessonNotes,
+    lessonDate,
+    activeProgress,
+    songMap,
+    nextSongsFromLibrary,
+  ]);
+
+  const handleCopySummary = async () => {
+    try {
+      await navigator.clipboard.writeText(lessonSummaryText);
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = lessonSummaryText;
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand('copy');
+      document.body.removeChild(area);
+    }
+    onNotify('Resumo da aula copiado! Só colar no WhatsApp.');
+  };
+
+  const cleanupLinkedMakeup = (
+    history: LessonRecord[],
+    removedRec: LessonRecord,
+  ): LessonRecord[] => {
+    if (removedRec.isMakeupForDate) {
+      return history.map((r) => {
+        if (
+          r.attendance === 'missed' &&
+          r.date === removedRec.isMakeupForDate &&
+          r.makeupCompletedDate === removedRec.date
+        ) {
+          const copy = { ...r };
+          delete copy.makeupCompletedDate;
+          return copy;
+        }
+        return r;
+      });
+    }
+    if (removedRec.attendance === 'missed' && removedRec.makeupCompletedDate) {
+      return history.map((r) => {
+        if (
+          isLessonPresent(r) &&
+          r.date === removedRec.makeupCompletedDate &&
+          r.isMakeupForDate === removedRec.date
+        ) {
+          const copy = { ...r };
+          delete copy.isMakeupForDate;
+          return copy;
+        }
+        return r;
+      });
+    }
+    return history;
+  };
 
   const handleRecordLesson = (contentPending: boolean) => {
     const targetDate = lessonDate || getTodayLocalISO();
@@ -181,6 +328,9 @@ export function StudentDetailView({
     if (contentPending) {
       baseRecord.contentPending = true;
     }
+    if (existing?.isMakeupForDate) {
+      baseRecord.isMakeupForDate = existing.isMakeupForDate;
+    }
     if (existing?.paidAt) baseRecord.paidAt = existing.paidAt;
     if (typeof existing?.amountPaid === 'number') {
       baseRecord.amountPaid = existing.amountPaid;
@@ -188,9 +338,12 @@ export function StudentDetailView({
     if (existing?.paymentMethod) baseRecord.paymentMethod = existing.paymentMethod;
     if (existing?.paymentNote) baseRecord.paymentNote = existing.paymentNote;
 
-    const nextHistory = existing
+    let nextHistory = existing
       ? student.history.map((rec) => (rec.id === existing.id ? baseRecord : rec))
       : [baseRecord, ...student.history];
+    if (existing?.attendance === 'missed') {
+      nextHistory = cleanupLinkedMakeup(nextHistory, existing);
+    }
     nextHistory.sort((a, b) => b.date.localeCompare(a.date));
 
     onUpdateStudent(
@@ -221,9 +374,12 @@ export function StudentDetailView({
       nextLessonToLearn: [],
       nextLessonNotes: '',
     };
-    const nextHistory = existing
+    let nextHistory = existing
       ? student.history.map((rec) => (rec.id === existing.id ? missedRecord : rec))
       : [missedRecord, ...student.history];
+    if (existing) {
+      nextHistory = cleanupLinkedMakeup(nextHistory, existing);
+    }
     nextHistory.sort((a, b) => b.date.localeCompare(a.date));
 
     onUpdateStudent(
@@ -250,9 +406,12 @@ export function StudentDetailView({
       nextLessonToLearn: [],
       nextLessonNotes: '',
     };
-    const nextHistory = existing
+    let nextHistory = existing
       ? student.history.map((rec) => (rec.id === existing.id ? noClassRecord : rec))
       : [noClassRecord, ...student.history];
+    if (existing) {
+      nextHistory = cleanupLinkedMakeup(nextHistory, existing);
+    }
     nextHistory.sort((a, b) => b.date.localeCompare(a.date));
 
     onUpdateStudent(
@@ -266,8 +425,132 @@ export function StudentDetailView({
     onNotify(`Marcado como sem aula em ${formatDateBR(targetDate)}.`);
   };
 
+  const handleSetMissedEligibility = (
+    record: LessonRecord,
+    eligibility: MakeupEligibility,
+  ) => {
+    const nextHistory = student.history.map((rec) => {
+      if (rec.id !== record.id) return rec;
+      const updated: LessonRecord = {
+        ...rec,
+        makeupEligibility: eligibility,
+      };
+      if (eligibility === 'ineligible') {
+        delete updated.makeupReason;
+        delete updated.makeupCompletedDate;
+      }
+      return updated;
+    });
+    if (eligibility === 'ineligible') {
+      setIsSchedulingMakeup(false);
+    }
+    onUpdateStudent(
+      {
+        ...student,
+        history: nextHistory,
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+    onNotify(
+      eligibility === 'eligible'
+        ? 'Falta marcada com direito a reposição.'
+        : 'Falta marcada sem reposição.',
+    );
+  };
+
+  const handleSetMissedReason = (record: LessonRecord, reason: MakeupReason) => {
+    const nextHistory = student.history.map((rec) => {
+      if (rec.id !== record.id) return rec;
+      const updated: LessonRecord = {
+        ...rec,
+        makeupEligibility: 'eligible',
+      };
+      if (rec.makeupReason === reason) {
+        delete updated.makeupReason;
+      } else {
+        updated.makeupReason = reason;
+      }
+      return updated;
+    });
+    onUpdateStudent(
+      {
+        ...student,
+        history: nextHistory,
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+  };
+
+  const handleConfirmMakeup = (
+    missedRecord: LessonRecord,
+    makeupDateISO: string,
+  ) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(makeupDateISO)) {
+      onNotify('Escolha uma data válida para a reposição.');
+      return;
+    }
+    const existingOnMakeup = student.history.find(
+      (rec) => rec.date === makeupDateISO,
+    );
+    if (existingOnMakeup && isLessonPresent(existingOnMakeup)) {
+      onNotify(
+        `Já existe aula registrada em ${formatDateBR(makeupDateISO)}.`,
+      );
+      return;
+    }
+
+    const makeupRec: LessonRecord = {
+      id: existingOnMakeup?.id || createId('lesson'),
+      date: makeupDateISO,
+      attendance: 'present',
+      songIds: [],
+      notes: '',
+      nextLessonSongIds: [...student.nextLessonSongIds],
+      nextLessonToLearn: [...student.nextLessonToLearn],
+      nextLessonNotes: student.nextLessonNotes,
+      contentPending: true,
+      isMakeupForDate: missedRecord.date,
+      paymentStatus: 'pending',
+    };
+
+    let nextHistory = student.history.map((rec) => {
+      if (rec.id === missedRecord.id) {
+        return {
+          ...rec,
+          makeupEligibility: 'eligible' as const,
+          makeupCompletedDate: makeupDateISO,
+        };
+      }
+      if (existingOnMakeup && rec.id === existingOnMakeup.id) {
+        return makeupRec;
+      }
+      return rec;
+    });
+    if (!existingOnMakeup) {
+      nextHistory = [makeupRec, ...nextHistory];
+    }
+    nextHistory.sort((a, b) => b.date.localeCompare(a.date));
+
+    onUpdateStudent(
+      {
+        ...student,
+        history: nextHistory,
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+    setIsSchedulingMakeup(false);
+    onNotify(`Reposição registrada em ${formatDateBR(makeupDateISO)}!`);
+  };
+
   const handleDeleteLessonRecord = (recordId: string) => {
-    const nextHistory = student.history.filter((rec) => rec.id !== recordId);
+    const targetRec = student.history.find((rec) => rec.id === recordId);
+    let nextHistory = student.history.filter((rec) => rec.id !== recordId);
+    if (targetRec) {
+      nextHistory = cleanupLinkedMakeup(nextHistory, targetRec);
+    }
     onUpdateStudent(
       {
         ...student,
@@ -333,6 +616,33 @@ export function StudentDetailView({
     updateProgressList(nextProgress, true);
   };
 
+  const handleUpdateSongAdaptation = (
+    entryId: string,
+    patch: { customKey?: string; customCapo?: number | null },
+  ) => {
+    const nextProgress = student.songProgress.map((item) => {
+      if (item.id !== entryId) return item;
+      const nextItem: StudentSongProgress = { ...item };
+      if ('customKey' in patch) {
+        const val = (patch.customKey || '').trim();
+        if (val) {
+          nextItem.customKey = val;
+        } else {
+          delete nextItem.customKey;
+        }
+      }
+      if ('customCapo' in patch) {
+        if (typeof patch.customCapo === 'number' && patch.customCapo >= 1) {
+          nextItem.customCapo = patch.customCapo;
+        } else {
+          delete nextItem.customCapo;
+        }
+      }
+      return nextItem;
+    });
+    updateProgressList(nextProgress, true);
+  };
+
   const handleConfirmCompletion = (
     performance: SongPerformance,
     completedAt: string,
@@ -363,6 +673,10 @@ export function StudentDetailView({
         status: 'active',
       };
       if (item.guitarRole) reopened.guitarRole = item.guitarRole;
+      if (item.customKey) reopened.customKey = item.customKey;
+      if (typeof item.customCapo === 'number') {
+        reopened.customCapo = item.customCapo;
+      }
       return reopened;
     });
     updateProgressList(nextProgress, true);
@@ -643,9 +957,19 @@ export function StudentDetailView({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1.5">
                 <h2 className="text-sm font-bold text-stone-900">Registrar aula dada</h2>
+                {packageProgress.targetLessons !== null && (
+                  <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-200 px-2 py-0.5 text-[10px] font-extrabold text-amber-900">
+                    {packageProgress.consumedCount}/{packageProgress.targetLessons} {packageProgress.periodLabel}
+                  </span>
+                )}
                 {pendingContentCount > 0 && (
                   <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
                     {pendingContentCount} sem conteúdo
+                  </span>
+                )}
+                {packageProgress.pendingMakeupCount > 0 && (
+                  <span className="inline-flex items-center rounded-full bg-sky-100 border border-sky-200 px-2 py-0.5 text-[10px] font-bold text-sky-800">
+                    {packageProgress.pendingMakeupCount} repos. pendente
                   </span>
                 )}
               </div>
@@ -653,6 +977,9 @@ export function StudentDetailView({
                 {givenLessonsCount} {givenLessonsCount === 1 ? 'aula dada' : 'aulas dadas'}
                 {missedLessonsCount > 0
                   ? ` • ${missedLessonsCount} ${missedLessonsCount === 1 ? 'falta' : 'faltas'}`
+                  : ''}
+                {packageProgress.ineligibleMissedCount > 0
+                  ? ` (${packageProgress.ineligibleMissedCount} sem repos.)`
                   : ''}
               </p>
             </div>
@@ -678,6 +1005,26 @@ export function StudentDetailView({
             )}
           </div>
         </div>
+
+        {packageProgress.targetLessons !== null && (
+          <div className="space-y-1">
+            <div className="h-1.5 rounded-full bg-stone-100 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-amber-500 transition-all"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.round(
+                      (packageProgress.consumedCount /
+                        Math.max(1, packageProgress.targetLessons)) *
+                        100,
+                    ),
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
 
         {existingRecordForDate ? (
           existingRecordForDate.attendance === 'no_class' ? (
@@ -707,12 +1054,130 @@ export function StudentDetailView({
             </div>
           ) : existingRecordForDate.attendance === 'missed' ? (
             <div className="rounded-2xl bg-rose-50/80 border border-rose-200 p-3 space-y-2.5">
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-800">
                   <Ban className="w-4 h-4 text-rose-600" />
                   Não fez aula em {formatDateBR(lessonDate)}
                 </span>
+                {existingRecordForDate.makeupCompletedDate && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 border border-emerald-200 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                    <Check className="w-3 h-3" strokeWidth={2.8} />
+                    Reposta em {formatDateBR(existingRecordForDate.makeupCompletedDate)}
+                  </span>
+                )}
               </div>
+
+              {!existingRecordForDate.makeupCompletedDate && (
+                <div className="rounded-xl bg-white/85 border border-rose-200/80 p-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-[11px] font-bold text-stone-700">
+                      Reposição (regra 24h / doença):
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-pressed={existingRecordForDate.makeupEligibility === 'eligible'}
+                        onClick={() =>
+                          handleSetMissedEligibility(
+                            existingRecordForDate,
+                            'eligible',
+                          )
+                        }
+                        className={`min-h-[28px] rounded-xl px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer ${
+                          existingRecordForDate.makeupEligibility === 'eligible'
+                            ? 'bg-sky-600 text-white border-sky-600'
+                            : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-sky-50'
+                        }`}
+                      >
+                        Com reposição
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={existingRecordForDate.makeupEligibility === 'ineligible'}
+                        onClick={() =>
+                          handleSetMissedEligibility(
+                            existingRecordForDate,
+                            'ineligible',
+                          )
+                        }
+                        className={`min-h-[28px] rounded-xl px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer ${
+                          existingRecordForDate.makeupEligibility === 'ineligible'
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-rose-50'
+                        }`}
+                      >
+                        Sem reposição
+                      </button>
+                    </div>
+                  </div>
+
+                  {existingRecordForDate.makeupEligibility === 'eligible' && (
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-stone-100">
+                      <div className="flex items-center gap-1">
+                        {MAKEUP_REASONS.map((reason) => {
+                          const active = existingRecordForDate.makeupReason === reason;
+                          return (
+                            <button
+                              key={reason}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() =>
+                                handleSetMissedReason(existingRecordForDate, reason)
+                              }
+                              className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                                active
+                                  ? 'bg-sky-100 text-sky-900 border-sky-300'
+                                  : 'bg-white text-stone-600 border-stone-200'
+                              }`}
+                            >
+                              {reason}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsSchedulingMakeup((prev) => !prev);
+                          setMakeupDateInput(getTodayLocalISO());
+                        }}
+                        className="min-h-[28px] rounded-xl bg-sky-600 hover:bg-sky-700 text-white px-2.5 py-1 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>
+                          {isSchedulingMakeup ? 'Fechar' : 'Marcar reposição'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+
+                  {existingRecordForDate.makeupEligibility === 'eligible' &&
+                    isSchedulingMakeup && (
+                      <div className="flex items-center gap-2 pt-1">
+                        <input
+                          type="date"
+                          value={makeupDateInput}
+                          onChange={(e) => setMakeupDateInput(e.target.value)}
+                          className="min-w-0 flex-1 min-h-[34px] rounded-xl border border-stone-200 px-2.5 py-1 text-xs font-semibold"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleConfirmMakeup(
+                              existingRecordForDate,
+                              makeupDateInput,
+                            )
+                          }
+                          className="min-h-[34px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1 text-xs font-bold cursor-pointer shrink-0"
+                        >
+                          Confirmar
+                        </button>
+                      </div>
+                    )}
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -738,6 +1203,11 @@ export function StudentDetailView({
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                     Aula dada registrada em {formatDateBR(lessonDate)}
                   </span>
+                  {existingRecordForDate.isMakeupForDate && (
+                    <span className="inline-flex items-center rounded-full bg-sky-100 border border-sky-200 px-2 py-0.5 text-[10px] font-bold text-sky-800">
+                      Reposição de {formatDayMonthBR(existingRecordForDate.isMakeupForDate)}
+                    </span>
+                  )}
                   {existingRecordForDate.contentPending && (
                     <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-900">
                       Conteúdo pendente
@@ -831,28 +1301,88 @@ export function StudentDetailView({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setIsEditingContent((prev) => !prev)}
-            className={`min-h-[38px] rounded-2xl px-3.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition cursor-pointer ${
-              isEditingContent
-                ? 'bg-stone-900 text-white hover:bg-stone-800'
-                : 'bg-stone-100 text-stone-700 hover:bg-stone-200/80'
-            }`}
-          >
-            {isEditingContent ? (
-              <>
-                <Check className="w-3.5 h-3.5" />
-                <span>Concluir</span>
-              </>
-            ) : (
-              <>
-                <Edit3 className="w-3.5 h-3.5 text-amber-600" />
-                <span>Editar</span>
-              </>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!isEditingContent && (
+              <button
+                type="button"
+                aria-expanded={showLessonSummary}
+                onClick={() => setShowLessonSummary((prev) => !prev)}
+                className={`min-h-[38px] rounded-2xl px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 border transition cursor-pointer ${
+                  showLessonSummary
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                }`}
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>Resumo</span>
+              </button>
             )}
-          </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsEditingContent((prev) => !prev);
+                setShowLessonSummary(false);
+              }}
+              className={`min-h-[38px] rounded-2xl px-3.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition cursor-pointer ${
+                isEditingContent
+                  ? 'bg-stone-900 text-white hover:bg-stone-800'
+                  : 'bg-stone-100 text-stone-700 hover:bg-stone-200/80'
+              }`}
+            >
+              {isEditingContent ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Concluir</span>
+                </>
+              ) : (
+                <>
+                  <Edit3 className="w-3.5 h-3.5 text-amber-600" />
+                  <span>Editar</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
+
+        {showLessonSummary && !isEditingContent && (
+          <div className="rounded-2xl bg-emerald-50/70 border border-emerald-200 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-extrabold text-emerald-900">
+                Resumo da aula para enviar ao aluno/pais
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowLessonSummary(false)}
+                className="text-[11px] font-bold text-stone-500 hover:text-stone-800 cursor-pointer"
+              >
+                Fechar
+              </button>
+            </div>
+            <pre className="whitespace-pre-wrap font-sans text-xs text-stone-700 bg-white/90 border border-emerald-200/70 rounded-xl p-2.5 leading-relaxed">
+              {lessonSummaryText}
+            </pre>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={buildWhatsAppUrl(student.whatsapp, lessonSummaryText)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex-1 min-h-[38px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>Enviar no WhatsApp</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => void handleCopySummary()}
+                className="min-h-[38px] rounded-xl bg-white border border-stone-200 hover:bg-stone-50 text-stone-700 px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5 text-amber-600" />
+                <span>Copiar</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {isEditingContent && (
           <button
@@ -876,6 +1406,16 @@ export function StudentDetailView({
             {activeProgress.map((entry) => {
               const song = songMap.get(entry.songId);
               if (!song) return null;
+              const effectiveKey = entry.customKey || song.musicalKey || '';
+              const isCustomKey = Boolean(
+                entry.customKey && entry.customKey !== song.musicalKey,
+              );
+              const effectiveCapo =
+                typeof entry.customCapo === 'number'
+                  ? entry.customCapo
+                  : song.capo;
+              const capoLabel = formatCapoLabel(effectiveCapo);
+              const refUrl = normalizeExternalUrl(song.referenceUrl);
 
               return (
                 <div
@@ -915,6 +1455,28 @@ export function StudentDetailView({
                           <span className="inline-flex items-center rounded-md bg-orange-100 border border-orange-200 px-2 py-0.5 text-[11px] font-bold text-orange-900">
                             Pestana
                           </span>
+                        )}
+                        {effectiveKey && (
+                          <span className="inline-flex items-center rounded-md bg-sky-50 border border-sky-200 px-2 py-0.5 text-[11px] font-bold text-sky-800">
+                            Tom: {effectiveKey}
+                            {isCustomKey ? ' (adapt.)' : ''}
+                          </span>
+                        )}
+                        {capoLabel && (
+                          <span className="inline-flex items-center rounded-md bg-violet-50 border border-violet-200 px-2 py-0.5 text-[11px] font-bold text-violet-800">
+                            {capoLabel}
+                          </span>
+                        )}
+                        {refUrl && (
+                          <a
+                            href={refUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-md bg-indigo-50 hover:bg-indigo-100/70 border border-indigo-200 px-2 py-0.5 text-[11px] font-bold text-indigo-800 transition"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            <span>Cifra / Vídeo</span>
+                          </a>
                         )}
                         <span className="inline-flex items-center rounded-md bg-stone-200/70 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
                           Início: {formatDateBR(entry.startedAt)} ({formatWeeksLabel(entry.startedAt)})
@@ -973,6 +1535,59 @@ export function StudentDetailView({
                             </button>
                           );
                         })}
+                      </div>
+                    </div>
+                  )}
+
+                  {isEditingContent && (
+                    <div className="pt-1.5 border-t border-stone-200/70 grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-semibold text-stone-500 mb-0.5">
+                          Tom p/ aluno
+                        </label>
+                        <select
+                          value={entry.customKey || ''}
+                          onChange={(e) =>
+                            handleUpdateSongAdaptation(entry.id, {
+                              customKey: e.target.value,
+                            })
+                          }
+                          className="w-full min-h-[32px] rounded-xl border border-stone-200 bg-white px-2 py-1 text-xs font-semibold"
+                        >
+                          <option value="">
+                            {song.musicalKey ? `Padrão (${song.musicalKey})` : 'Padrão'}
+                          </option>
+                          {MUSICAL_KEYS.map((k) => (
+                            <option key={k} value={k}>
+                              {k}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold text-stone-500 mb-0.5">
+                          Capo p/ aluno
+                        </label>
+                        <select
+                          value={entry.customCapo ?? ''}
+                          onChange={(e) =>
+                            handleUpdateSongAdaptation(entry.id, {
+                              customCapo: e.target.value
+                                ? Number(e.target.value)
+                                : null,
+                            })
+                          }
+                          className="w-full min-h-[32px] rounded-xl border border-stone-200 bg-white px-2 py-1 text-xs font-semibold"
+                        >
+                          <option value="">
+                            {song.capo ? `Padrão (${song.capo}ª)` : 'Sem capo'}
+                          </option>
+                          {CAPO_OPTIONS.map((fret) => (
+                            <option key={fret} value={fret}>
+                              {fret}ª casa
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     </div>
                   )}
@@ -1127,19 +1742,34 @@ export function StudentDetailView({
                     </p>
                     {nextSongsFromLibrary.map((song) => {
                       const role = student.nextLessonSongRoles?.[song.id];
+                      const capoLabel = formatCapoLabel(song.capo);
+                      const refUrl = normalizeExternalUrl(song.referenceUrl);
                       return (
                         <div
                           key={song.id}
                           className="rounded-2xl border border-stone-200 bg-stone-50/70 px-3.5 py-2.5"
                         >
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <p className="text-sm font-bold text-stone-900">
-                              {formatSongLabel(song)}
-                            </p>
-                            {role && (
-                              <span className="inline-flex items-center rounded-md bg-indigo-100 border border-indigo-200 px-2 py-0.5 text-[11px] font-bold text-indigo-800">
-                                {role}
-                              </span>
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="text-sm font-bold text-stone-900">
+                                {formatSongLabel(song)}
+                              </p>
+                              {role && (
+                                <span className="inline-flex items-center rounded-md bg-indigo-100 border border-indigo-200 px-2 py-0.5 text-[11px] font-bold text-indigo-800">
+                                  {role}
+                                </span>
+                              )}
+                            </div>
+                            {refUrl && (
+                              <a
+                                href={refUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 hover:underline"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>Cifra / Vídeo</span>
+                              </a>
                             )}
                           </div>
                           <p className="text-xs text-stone-500 mt-0.5">
@@ -1149,6 +1779,8 @@ export function StudentDetailView({
                               song.strumming ? `Batida: ${song.strumming}` : '',
                               formatChordCountLabel(song.chordCount),
                               song.hasBarre ? 'Pestana' : '',
+                              song.musicalKey ? `Tom: ${song.musicalKey}` : '',
+                              capoLabel,
                             ]
                               .filter(Boolean)
                               .join(' • ')}
@@ -1736,11 +2368,32 @@ export function StudentDetailView({
                             Sem aula
                           </span>
                         ) : record.attendance === 'missed' ? (
-                          <span className="inline-flex items-center rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-800">
-                            Não fez aula
-                          </span>
+                          <>
+                            <span className="inline-flex items-center rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-800">
+                              Não fez aula
+                            </span>
+                            {record.makeupCompletedDate ? (
+                              <span className="inline-flex items-center rounded-full bg-emerald-100 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                Reposta em {formatDayMonthBR(record.makeupCompletedDate)}
+                              </span>
+                            ) : record.makeupEligibility === 'eligible' ? (
+                              <span className="inline-flex items-center rounded-full bg-sky-100 border border-sky-200 px-2 py-0.5 text-[10px] font-bold text-sky-800">
+                                Com reposição
+                                {record.makeupReason ? ` (${record.makeupReason})` : ''}
+                              </span>
+                            ) : record.makeupEligibility === 'ineligible' ? (
+                              <span className="inline-flex items-center rounded-full bg-stone-100 border border-stone-200 px-2 py-0.5 text-[10px] font-semibold text-stone-600">
+                                Sem reposição
+                              </span>
+                            ) : null}
+                          </>
                         ) : (
                           <>
+                            {record.isMakeupForDate && (
+                              <span className="inline-flex items-center rounded-full bg-sky-100 border border-sky-200 px-2 py-0.5 text-[10px] font-bold text-sky-800">
+                                Reposição de {formatDayMonthBR(record.isMakeupForDate)}
+                              </span>
+                            )}
                             {record.contentPending && (
                               <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-900">
                                 Conteúdo pendente

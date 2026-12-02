@@ -36,12 +36,15 @@ export type FamilyRelation =
   | 'Mãe e filho(a)'
   | 'Pai e filho(a)';
 
+export type AppTheme = 'light' | 'dark';
+
 export interface PaymentDefaults {
   packageTotal30Min: number;
   packageTotal40Min: number;
   lesson30Min: number;
   lesson40Min: number;
   packageLessonCount: number;
+  siblingDiscountPercent?: number;
 }
 
 export interface StudentBilling {
@@ -77,6 +80,9 @@ export interface Song {
   chords?: string;
   strumming?: string; // Batida (apenas Violão, opcional)
   hasBarre?: boolean; // Música com pestana (apenas Violão, opcional)
+  musicalKey?: string;
+  capo?: number | null;
+  referenceUrl?: string;
   notes?: string;
   createdAt: string;
 }
@@ -89,9 +95,15 @@ export interface StudentSongProgress {
   completedAt?: string; // YYYY-MM-DD
   performance?: SongPerformance;
   guitarRole?: GuitarRole;
+  customKey?: string;
+  customCapo?: number | null;
 }
 
 export type LessonAttendance = 'present' | 'missed' | 'no_class';
+
+export type MakeupEligibility = 'eligible' | 'ineligible';
+
+export type MakeupReason = 'Aviso 24h' | 'Doença' | 'Outro';
 
 export interface LessonRecord {
   id: string;
@@ -103,6 +115,10 @@ export interface LessonRecord {
   nextLessonToLearn: string[];
   nextLessonNotes: string;
   contentPending?: boolean;
+  makeupEligibility?: MakeupEligibility;
+  makeupReason?: MakeupReason;
+  makeupCompletedDate?: string; // YYYY-MM-DD
+  isMakeupForDate?: string; // YYYY-MM-DD
   paymentStatus?: 'paid' | 'pending';
   paidAt?: string; // YYYY-MM-DD
   amountPaid?: number;
@@ -113,6 +129,7 @@ export interface LessonRecord {
 export interface Student {
   id: string;
   name: string;
+  whatsapp?: string;
   birthDate?: string; // YYYY-MM-DD (horário local)
   age: number | '';
   startedMonth?: string; // YYYY-MM (mês e ano que iniciou com o professor)

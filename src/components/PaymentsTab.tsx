@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  BarChart3,
   Calculator,
   Calendar,
   Check,
@@ -13,6 +14,7 @@ import {
   Edit3,
   KeyRound,
   Lock,
+  MessageCircle,
   Settings2,
   SlidersHorizontal,
   User,
@@ -33,6 +35,7 @@ import type {
 import {
   PAYMENT_PLANS,
   PLAN_SHORT_LABELS,
+  buildWhatsAppUrl,
   calculateDiscountedAmount,
   calculatePricePerLesson,
   computePlanPricing,
@@ -41,6 +44,7 @@ import {
   formatMonthLabelBR,
   formatShortMonthPT,
   getCurrentMonthKey,
+  getPackageLessonProgress,
   getSemesterInfo,
   getTodayLocalISO,
   isLessonPresent,
@@ -165,6 +169,7 @@ export function PaymentsTab({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [planFilter, setPlanFilter] = useState<PlanFilter>('all');
   const [showPlanFilter, setShowPlanFilter] = useState(false);
+  const [showSemesterChart, setShowSemesterChart] = useState(false);
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
   const [quickPriceStudentId, setQuickPriceStudentId] = useState<string | null>(
     null,
@@ -403,6 +408,8 @@ export function PaymentsTab({
       let eligible = 0;
       let paid = 0;
       let anyOverdue = false;
+      let monthExpected = 0;
+      let monthReceived = 0;
 
       for (const item of resolvedList) {
         if (!item.hasBilling) continue;
@@ -415,11 +422,16 @@ export function PaymentsTab({
           for (const rec of lessonsInMonth) {
             eligible += 1;
             totalSlots += 1;
+            const amt =
+              rec.paymentStatus === 'paid' && typeof rec.amountPaid === 'number'
+                ? rec.amountPaid
+                : item.finalAmount;
+            monthExpected += amt;
             if (rec.paymentStatus === 'paid') {
               paid += 1;
               paidSlots += 1;
-              semesterReceived +=
-                typeof rec.amountPaid === 'number' ? rec.amountPaid : item.finalAmount;
+              monthReceived += amt;
+              semesterReceived += amt;
             } else if (rec.date < todayISO) {
               anyOverdue = true;
             }
@@ -438,11 +450,17 @@ export function PaymentsTab({
           paid += 1;
           paidSlots += 1;
           totalSlots += 1;
-          semesterReceived +=
-            typeof rec?.amountPaid === 'number' ? rec.amountPaid : item.finalAmount;
+          const amt =
+            typeof rec?.amountPaid === 'number'
+              ? rec.amountPaid
+              : item.finalAmount;
+          monthExpected += amt;
+          monthReceived += amt;
+          semesterReceived += amt;
         } else if (!beforeStart) {
           eligible += 1;
           totalSlots += 1;
+          monthExpected += item.finalAmount;
           if (isPaymentOverdue(mKey, item.dueDay, false)) {
             anyOverdue = true;
           }
@@ -458,13 +476,25 @@ export function PaymentsTab({
               ? 'overdue'
               : 'pending';
 
-      return { monthKey: mKey, shortLabel: formatShortMonthPT(mKey), tone };
+      return {
+        monthKey: mKey,
+        shortLabel: formatShortMonthPT(mKey),
+        tone,
+        expected: Math.round(monthExpected * 100) / 100,
+        received: Math.round(monthReceived * 100) / 100,
+      };
     });
+
+    const maxMonthAmount = monthIndicators.reduce(
+      (max, m) => Math.max(max, m.expected, m.received),
+      0,
+    );
 
     return {
       semesterReceived: Math.round(semesterReceived * 100) / 100,
       paidSlots,
       totalSlots,
+      maxMonthAmount,
       monthIndicators,
     };
   }, [resolvedList, semesterInfo]);
@@ -663,6 +693,10 @@ export function PaymentsTab({
       if (rec.contentPending) {
         updated.contentPending = true;
       }
+      if (rec.makeupEligibility) updated.makeupEligibility = rec.makeupEligibility;
+      if (rec.makeupReason) updated.makeupReason = rec.makeupReason;
+      if (rec.makeupCompletedDate) updated.makeupCompletedDate = rec.makeupCompletedDate;
+      if (rec.isMakeupForDate) updated.isMakeupForDate = rec.isMakeupForDate;
       if (record.status === 'paid') {
         updated.paidAt = record.paidAt || getTodayLocalISO();
         if (typeof record.amountPaid === 'number') {
@@ -874,6 +908,10 @@ export function PaymentsTab({
           };
           if (rec.attendance) baseRec.attendance = rec.attendance;
           if (rec.contentPending) baseRec.contentPending = true;
+          if (rec.makeupEligibility) baseRec.makeupEligibility = rec.makeupEligibility;
+          if (rec.makeupReason) baseRec.makeupReason = rec.makeupReason;
+          if (rec.makeupCompletedDate) baseRec.makeupCompletedDate = rec.makeupCompletedDate;
+          if (rec.isMakeupForDate) baseRec.isMakeupForDate = rec.isMakeupForDate;
           if (targetStatus === 'paid') {
             baseRec.paidAt = paidAt;
             if (useExactPerMemberAmount || nonIndividualMembers.length > 0) {
@@ -1575,7 +1613,7 @@ export function PaymentsTab({
           </div>
         </div>
 
-        <div className="space-y-1">
+        <div className="space-y-1.5">
           <div className="h-1.5 rounded-full bg-stone-100 overflow-hidden">
             <div
               className="h-full rounded-full bg-emerald-500 transition-all"
@@ -1588,12 +1626,103 @@ export function PaymentsTab({
               {semesterSummary.totalSlots > 0 &&
                 ` • Semestre: ${formatCurrencyBRL(semesterSummary.semesterReceived)} (${semesterSummary.paidSlots}/${semesterSummary.totalSlots})`}
             </span>
-            {summary.overdueCount > 0 && (
-              <span className="font-bold text-rose-600">
-                {summary.overdueCount} vencido(s)
-              </span>
-            )}
+            <div className="flex items-center gap-2">
+              {summary.overdueCount > 0 && (
+                <span className="font-bold text-rose-600">
+                  {summary.overdueCount} vencido(s)
+                </span>
+              )}
+              <button
+                type="button"
+                aria-expanded={showSemesterChart}
+                onClick={() => setShowSemesterChart((prev) => !prev)}
+                className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 hover:bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-700 cursor-pointer"
+              >
+                <BarChart3 className="w-3 h-3 text-amber-600" />
+                <span>Gráfico</span>
+                {showSemesterChart ? (
+                  <ChevronUp className="w-3 h-3" />
+                ) : (
+                  <ChevronDown className="w-3 h-3" />
+                )}
+              </button>
+            </div>
           </div>
+
+          {showSemesterChart && (
+            <div className="pt-2.5 border-t border-stone-100 space-y-2">
+              <div className="flex items-center justify-between text-[10px] font-semibold text-stone-500">
+                <span>Recebido vs. Previsto ({semesterInfo.shortLabel})</span>
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2 h-2 rounded-xs bg-stone-300" />
+                    Previsto
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2 h-2 rounded-xs bg-emerald-500" />
+                    Recebido
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-6 gap-1.5 items-end pt-1">
+                {semesterSummary.monthIndicators.map((ind) => {
+                  const maxVal = semesterSummary.maxMonthAmount || 1;
+                  const expPct =
+                    ind.expected > 0
+                      ? Math.max(8, Math.round((ind.expected / maxVal) * 100))
+                      : 0;
+                  const recPct =
+                    ind.received > 0
+                      ? Math.max(8, Math.round((ind.received / maxVal) * 100))
+                      : 0;
+                  const isCurrentSelected = ind.monthKey === monthKey;
+                  const compactRec =
+                    ind.received >= 1000
+                      ? `${(ind.received / 1000).toFixed(1).replace('.0', '')}k`
+                      : ind.received > 0
+                        ? `${Math.round(ind.received)}`
+                        : '—';
+
+                  return (
+                    <button
+                      key={ind.monthKey}
+                      type="button"
+                      onClick={() => setMonthKey(ind.monthKey)}
+                      className={`rounded-xl p-1.5 border text-center transition cursor-pointer ${
+                        isCurrentSelected
+                          ? 'bg-amber-50/70 border-amber-300'
+                          : 'bg-stone-50/60 border-stone-200/70 hover:bg-stone-100'
+                      }`}
+                    >
+                      <div className="h-14 flex items-end justify-center gap-1">
+                        <div
+                          className="w-2.5 rounded-t bg-stone-300 transition-all"
+                          style={{ height: `${expPct}%` }}
+                          title={`Previsto: ${formatCurrencyBRL(ind.expected)}`}
+                        />
+                        <div
+                          className={`w-2.5 rounded-t transition-all ${
+                            ind.tone === 'overdue' && ind.received < ind.expected
+                              ? 'bg-rose-500'
+                              : 'bg-emerald-500'
+                          }`}
+                          style={{ height: `${recPct}%` }}
+                          title={`Recebido: ${formatCurrencyBRL(ind.received)}`}
+                        />
+                      </div>
+                      <p className="text-[10px] font-bold text-stone-700 mt-1 leading-none">
+                        {ind.shortLabel}
+                      </p>
+                      <p className="text-[9px] font-semibold text-stone-500 mt-0.5 leading-none truncate">
+                        {compactRec}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1915,8 +2044,22 @@ export function PaymentsTab({
                             className="min-h-[36px] rounded-xl bg-white border border-stone-200 hover:bg-stone-100 px-3 py-1.5 text-xs font-semibold text-stone-700 inline-flex items-center gap-1.5 cursor-pointer"
                           >
                             <Copy className="w-3.5 h-3.5 text-amber-600" />
-                            <span>Copiar lembrete</span>
+                            <span>Copiar</span>
                           </button>
+
+                          <a
+                            href={buildWhatsAppUrl(
+                              group.members.find((m) => m.student.whatsapp?.trim())
+                                ?.student.whatsapp,
+                              buildFamilyReminder(group),
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[36px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1.5"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>WhatsApp</span>
+                          </a>
                         </div>
 
                         {configuredMembers.length > 0 && renderFamilySemesterMonthsGrid(group)}
@@ -1926,6 +2069,11 @@ export function PaymentsTab({
                       <div className="divide-y divide-stone-100">
                         {group.members.map((item) => {
                           const isIndividual = item.plan === 'Aula Individual';
+                          const prog = getPackageLessonProgress(
+                            item.student,
+                            monthKey,
+                            paymentDefaults.packageLessonCount,
+                          );
                           return (
                             <div key={item.student.id} className="px-4 py-3 space-y-2.5">
                               <div className="flex items-start justify-between gap-2.5">
@@ -1944,10 +2092,14 @@ export function PaymentsTab({
                                         ` • ${getShortPlanLabel(item.plan)}`}
                                       {item.hasBilling &&
                                         !isIndividual &&
-                                        item.packageLessons
-                                        ? ` • ${item.packageLessons} aulas`
-                                        : ''}
+                                        prog.targetLessons !== null &&
+                                        ` • ${prog.consumedCount}/${prog.targetLessons} aulas`}
                                     </span>
+                                    {prog.pendingMakeupCount > 0 && (
+                                      <span className="text-[10px] font-bold text-sky-800 bg-sky-50 border border-sky-200 rounded-full px-1.5 py-0.5">
+                                        {prog.pendingMakeupCount} repos.
+                                      </span>
+                                    )}
                                     {item.hasBilling && item.discountPercent > 0 && (
                                       <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-1.5 py-0.5">
                                         -{item.discountPercent}%
@@ -2116,6 +2268,11 @@ export function PaymentsTab({
             }
 
             const isIndividual = item.plan === 'Aula Individual';
+            const soloProg = getPackageLessonProgress(
+              item.student,
+              monthKey,
+              paymentDefaults.packageLessonCount,
+            );
             const paidIndividualCount = isIndividual
               ? item.monthLessons.filter((rec) => rec.paymentStatus === 'paid').length
               : 0;
@@ -2197,9 +2354,15 @@ export function PaymentsTab({
                           >
                             {item.plan}
                           </span>
-                          {!isIndividual && item.packageLessons && (
-                            <span className="text-xs text-stone-500">
-                              {item.packageLessons} aulas
+                          {!isIndividual && soloProg.targetLessons !== null && (
+                            <span className="text-xs font-bold text-stone-600">
+                              {soloProg.consumedCount}/{soloProg.targetLessons} aulas{' '}
+                              {soloProg.periodLabel}
+                            </span>
+                          )}
+                          {soloProg.pendingMakeupCount > 0 && (
+                            <span className="inline-flex items-center rounded-full bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10px] font-bold text-sky-800">
+                              {soloProg.pendingMakeupCount} repos. pendente
                             </span>
                           )}
                           {item.familyRelation !== 'Individual' && (
@@ -2296,14 +2459,27 @@ export function PaymentsTab({
                         </button>
                       )}
 
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <a
+                          href={buildWhatsAppUrl(
+                            item.student.whatsapp,
+                            buildStudentReminder(item),
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[38px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          <span>WhatsApp</span>
+                        </a>
+
                         <button
                           type="button"
                           onClick={() => void copyReminder(buildStudentReminder(item))}
                           className="min-h-[38px] rounded-xl border border-stone-200 bg-white hover:bg-stone-50 px-2.5 py-1.5 text-xs font-semibold text-stone-700 inline-flex items-center gap-1 cursor-pointer"
                         >
                           <Copy className="w-3.5 h-3.5 text-amber-600" />
-                          <span>Lembrete</span>
+                          <span>Copiar</span>
                         </button>
 
                         <button
@@ -2389,6 +2565,7 @@ export function PaymentsTab({
         <PaymentRecordModal
           isOpen
           student={editingRecordResolved.student}
+          whatsapp={editingRecordResolved.student.whatsapp}
           monthKey={editingRecordTarget.monthKey}
           expectedAmount={
             editingRecordResolved.hasBilling ? editingRecordResolved.finalAmount : 0
@@ -2411,6 +2588,7 @@ export function PaymentsTab({
         <PaymentRecordModal
           isOpen
           student={editingLessonResolved.student}
+          whatsapp={editingLessonResolved.student.whatsapp}
           monthKey={editingLessonRecord.date.slice(0, 7)}
           expectedAmount={editingLessonResolved.finalAmount}
           isCashSemesterPackage={false}
@@ -2443,6 +2621,10 @@ export function PaymentsTab({
           <FamilyPaymentModal
             isOpen
             familyLabel={editingFamilyGroup.guardianLabel}
+            whatsapp={
+              editingFamilyGroup.members.find((m) => m.student.whatsapp?.trim())
+                ?.student.whatsapp
+            }
             memberNames={editingFamilyGroup.members.map((m) => m.student.name)}
             memberCount={modalSnap.configuredCount}
             monthKey={editingFamilyTarget.monthKey}

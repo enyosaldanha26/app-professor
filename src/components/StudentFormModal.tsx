@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Cake, Calendar, Check, UserPlus, X } from 'lucide-react';
+import { Cake, Calendar, Check, Phone, UserPlus, X } from 'lucide-react';
 import type { DayOfWeek, InstrumentType, PaymentPlan, Student } from '../types';
 import {
   DAYS_OF_WEEK,
@@ -15,6 +15,7 @@ import {
 
 export interface StudentFormValues {
   name: string;
+  whatsapp: string;
   birthDate: string;
   age: number | '';
   startedMonth: string;
@@ -39,6 +40,7 @@ export function StudentFormModal({
   onSave,
 }: StudentFormModalProps) {
   const [name, setName] = useState('');
+  const [whatsapp, setWhatsapp] = useState('');
   const [birthDate, setBirthDate] = useState('');
   const [startMonthNum, setStartMonthNum] = useState('01');
   const [startYearNum, setStartYearNum] = useState('2026');
@@ -66,6 +68,7 @@ export function StudentFormModal({
 
     if (initialStudent) {
       setName(initialStudent.name);
+      setWhatsapp(initialStudent.whatsapp || '');
       setBirthDate(initialStudent.birthDate || '');
       if (initialStudent.startedMonth && /^\d{4}-\d{2}$/.test(initialStudent.startedMonth)) {
         const [sy, sm] = initialStudent.startedMonth.split('-');
@@ -87,6 +90,7 @@ export function StudentFormModal({
       setPlan(initialStudent.billing?.plan || 'Pacote Semestral');
     } else {
       setName('');
+      setWhatsapp('');
       setBirthDate('');
       setStartYearNum(curY);
       setStartMonthNum(curM);
@@ -136,6 +140,7 @@ export function StudentFormModal({
     onSave(
       {
         name: name.trim(),
+        whatsapp: whatsapp.trim(),
         birthDate,
         age: finalAge,
         startedMonth: startedMonthISO,
@@ -211,6 +216,20 @@ export function StudentFormModal({
                 className="w-full min-h-[46px] rounded-2xl border border-stone-200 px-3.5 py-2.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="flex items-center gap-1.5 text-xs font-semibold text-stone-700 mb-1.5">
+              <Phone className="w-3.5 h-3.5 text-emerald-600" />
+              <span>WhatsApp (aluno ou responsável)</span>
+            </label>
+            <input
+              type="tel"
+              value={whatsapp}
+              onChange={(e) => setWhatsapp(e.target.value)}
+              placeholder="Ex: (11) 99999-9999"
+              className="w-full min-h-[46px] rounded-2xl border border-stone-200 px-3.5 py-2.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+            />
           </div>
 
           {/* Mês e Ano de Início */}

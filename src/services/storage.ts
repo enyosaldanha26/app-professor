@@ -113,12 +113,19 @@ function normalizePaymentDefaults(
       ? Math.round(rawUnit40 * packageLessonCount * 100) / 100
       : DEFAULT_PAYMENT_VALUES.packageTotal40Min);
 
+  const rawSiblingPct = numOrNull(raw?.siblingDiscountPercent);
+  const siblingDiscountPercent =
+    rawSiblingPct !== null
+      ? Math.min(100, Math.round(rawSiblingPct * 100) / 100)
+      : DEFAULT_PAYMENT_VALUES.siblingDiscountPercent ?? 0;
+
   return {
     packageTotal30Min,
     packageTotal40Min,
     lesson30Min: calculatePricePerLesson(packageTotal30Min, packageLessonCount),
     lesson40Min: calculatePricePerLesson(packageTotal40Min, packageLessonCount),
     packageLessonCount,
+    siblingDiscountPercent,
   };
 }
 
@@ -166,7 +173,7 @@ function normalizeSong(raw: Partial<Song> & { rhythm?: unknown }): Song {
     }
   }
 
-  return {
+  const song: Song = {
     id: String(raw.id || ''),
     instruments,
     title: String(raw.title || ''),
@@ -179,6 +186,18 @@ function normalizeSong(raw: Partial<Song> & { rhythm?: unknown }): Song {
     notes: raw.notes ? String(raw.notes) : '',
     createdAt: raw.createdAt ? String(raw.createdAt) : new Date().toISOString(),
   };
+
+  if (typeof raw.musicalKey === 'string' && raw.musicalKey.trim()) {
+    song.musicalKey = raw.musicalKey.trim();
+  }
+  if (typeof raw.capo === 'number' && Number.isFinite(raw.capo) && raw.capo >= 1 && raw.capo <= 12) {
+    song.capo = Math.round(raw.capo);
+  }
+  if (typeof raw.referenceUrl === 'string' && raw.referenceUrl.trim()) {
+    song.referenceUrl = raw.referenceUrl.trim();
+  }
+
+  return song;
 }
 
 function normalizeHistoryRecord(raw: Partial<LessonRecord>): LessonRecord {
@@ -200,6 +219,28 @@ function normalizeHistoryRecord(raw: Partial<LessonRecord>): LessonRecord {
   }
   if (raw.contentPending === true) {
     entry.contentPending = true;
+  }
+  if (raw.makeupEligibility === 'eligible' || raw.makeupEligibility === 'ineligible') {
+    entry.makeupEligibility = raw.makeupEligibility;
+  }
+  if (
+    raw.makeupReason === 'Aviso 24h' ||
+    raw.makeupReason === 'Doença' ||
+    raw.makeupReason === 'Outro'
+  ) {
+    entry.makeupReason = raw.makeupReason;
+  }
+  if (
+    typeof raw.makeupCompletedDate === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(raw.makeupCompletedDate.trim())
+  ) {
+    entry.makeupCompletedDate = raw.makeupCompletedDate.trim();
+  }
+  if (
+    typeof raw.isMakeupForDate === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(raw.isMakeupForDate.trim())
+  ) {
+    entry.isMakeupForDate = raw.isMakeupForDate.trim();
   }
   if (raw.paymentStatus === 'paid' || raw.paymentStatus === 'pending') {
     entry.paymentStatus = raw.paymentStatus;
@@ -238,6 +279,17 @@ function normalizeSongProgress(raw: Partial<StudentSongProgress>): StudentSongPr
   }
   if (isValidGuitarRole(raw.guitarRole)) {
     entry.guitarRole = raw.guitarRole;
+  }
+  if (typeof raw.customKey === 'string' && raw.customKey.trim()) {
+    entry.customKey = raw.customKey.trim();
+  }
+  if (
+    typeof raw.customCapo === 'number' &&
+    Number.isFinite(raw.customCapo) &&
+    raw.customCapo >= 1 &&
+    raw.customCapo <= 12
+  ) {
+    entry.customCapo = Math.round(raw.customCapo);
   }
   return entry;
 }
@@ -416,6 +468,9 @@ function normalizeStudent(raw: Partial<Student>): Student {
 
   if (billing) {
     normalizedStudent.billing = billing;
+  }
+  if (typeof raw.whatsapp === 'string' && raw.whatsapp.trim()) {
+    normalizedStudent.whatsapp = raw.whatsapp.trim();
   }
 
   return normalizedStudent;

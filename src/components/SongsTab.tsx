@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Edit3,
+  ExternalLink,
   Music,
   Plus,
   Search,
@@ -18,10 +19,12 @@ import {
   SONG_INSTRUMENTS,
   SONG_LEVELS,
   STRUMMING_PATTERNS,
+  formatCapoLabel,
   formatChordCountLabel,
   formatSongLabel,
   getInstrumentStyles,
   getSongLevelStyles,
+  normalizeExternalUrl,
 } from '../utils/date';
 
 interface SongsTabProps {
@@ -79,7 +82,7 @@ export function SongsTab({
     const query = search.trim().toLowerCase();
     const list = songs.filter((song) => {
       if (query) {
-        const hay = `${song.title} ${song.artist} ${song.instruments.join(' ')} ${song.level} ${song.strumming || ''} ${song.chords || ''} ${song.hasBarre ? 'pestana' : ''}`.toLowerCase();
+        const hay = `${song.title} ${song.artist} ${song.instruments.join(' ')} ${song.level} ${song.strumming || ''} ${song.chords || ''} ${song.musicalKey || ''} ${song.hasBarre ? 'pestana' : ''}`.toLowerCase();
         if (!hay.includes(query)) return false;
       }
 
@@ -510,6 +513,8 @@ export function SongsTab({
             const usedCount = studentUsageMap.get(song.id) || 0;
             const isConfirming = confirmDeleteId === song.id;
             const chordLabel = formatChordCountLabel(song.chordCount);
+            const capoLabel = formatCapoLabel(song.capo);
+            const refUrl = normalizeExternalUrl(song.referenceUrl);
 
             return (
               <div
@@ -575,11 +580,32 @@ export function SongsTab({
                         Pestana
                       </span>
                     )}
+                    {song.musicalKey && (
+                      <span className="inline-flex items-center rounded-full bg-sky-50 border border-sky-200 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
+                        Tom: {song.musicalKey}
+                      </span>
+                    )}
+                    {capoLabel && (
+                      <span className="inline-flex items-center rounded-full bg-violet-50 border border-violet-200 px-2.5 py-0.5 text-[11px] font-bold text-violet-800">
+                        {capoLabel}
+                      </span>
+                    )}
                     {usedCount > 0 && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
                         <Users className="w-3 h-3" />
                         {usedCount} {usedCount === 1 ? 'aluno' : 'alunos'}
                       </span>
+                    )}
+                    {refUrl && (
+                      <a
+                        href={refUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-full bg-indigo-50 hover:bg-indigo-100/70 border border-indigo-200 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800 transition"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Cifra / Vídeo</span>
+                      </a>
                     )}
                   </div>
 

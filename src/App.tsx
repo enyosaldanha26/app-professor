@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { CheckCircle2 } from 'lucide-react';
 import type {
   ActiveTab,
   AppData,
+  AppTheme,
   GuitarRole,
   PaymentDefaults,
   Song,
@@ -34,21 +35,59 @@ import {
   subscribeUserData,
 } from './services/storage';
 import { LoginScreen } from './components/LoginScreen';
-import { FirebaseConfigModal } from './components/FirebaseConfigModal';
-import { AccountModal } from './components/AccountModal';
 import { Layout } from './components/Layout';
 import { StudentsTab } from './components/StudentsTab';
-import { PlanningTab } from './components/PlanningTab';
-import { StudentDetailView } from './components/StudentDetailView';
-import { StudentFormModal, type StudentFormValues } from './components/StudentFormModal';
-import { SongsTab } from './components/SongsTab';
-import { SongFormModal, type SongFormValues } from './components/SongFormModal';
-import { SongPickerModal } from './components/SongPickerModal';
-import { CalendarTab } from './components/CalendarTab';
-import { PaymentsTab } from './components/PaymentsTab';
-import { PaymentPinGate } from './components/PaymentPinGate';
+import type { StudentFormValues } from './components/StudentFormModal';
+import type { SongFormValues } from './components/SongFormModal';
+
+const FirebaseConfigModal = lazy(() =>
+  import('./components/FirebaseConfigModal').then((m) => ({
+    default: m.FirebaseConfigModal,
+  })),
+);
+const AccountModal = lazy(() =>
+  import('./components/AccountModal').then((m) => ({ default: m.AccountModal })),
+);
+const PlanningTab = lazy(() =>
+  import('./components/PlanningTab').then((m) => ({ default: m.PlanningTab })),
+);
+const StudentDetailView = lazy(() =>
+  import('./components/StudentDetailView').then((m) => ({
+    default: m.StudentDetailView,
+  })),
+);
+const StudentFormModal = lazy(() =>
+  import('./components/StudentFormModal').then((m) => ({
+    default: m.StudentFormModal,
+  })),
+);
+const SongsTab = lazy(() =>
+  import('./components/SongsTab').then((m) => ({ default: m.SongsTab })),
+);
+const SongFormModal = lazy(() =>
+  import('./components/SongFormModal').then((m) => ({
+    default: m.SongFormModal,
+  })),
+);
+const SongPickerModal = lazy(() =>
+  import('./components/SongPickerModal').then((m) => ({
+    default: m.SongPickerModal,
+  })),
+);
+const CalendarTab = lazy(() =>
+  import('./components/CalendarTab').then((m) => ({ default: m.CalendarTab })),
+);
+const PaymentsTab = lazy(() =>
+  import('./components/PaymentsTab').then((m) => ({ default: m.PaymentsTab })),
+);
+const PaymentPinGate = lazy(() =>
+  import('./components/PaymentPinGate').then((m) => ({
+    default: m.PaymentPinGate,
+  })),
+);
 
 const LOCAL_MODE_KEY = 'acorde_local_mode_v1';
+const THEME_STORAGE_KEY = 'acorde_theme_v1';
 
 interface SongPrefillContext {
   title: string;
@@ -159,6 +198,26 @@ export function App() {
   const [isFirebaseModalOpen, setIsFirebaseModalOpen] = useState(false);
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [theme, setTheme] = useState<AppTheme>(() => {
+    try {
+      return localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignora erro de storage
+    }
+  }, [theme]);
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
 
   const cloudDebounceRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -318,7 +377,8 @@ export function App() {
 
   const handleSaveStudent = (values: StudentFormValues, existingId?: string) => {
     const now = new Date().toISOString();
-    const { plan, ...studentFields } = values;
+    const { plan, whatsapp, ...studentFields } = values;
+    const cleanedWhatsapp = whatsapp.trim();
     const primaryLessonType = studentFields.lessonTypes[0] || 'Violão';
 
     if (existingId) {
@@ -377,13 +437,19 @@ export function App() {
           nextBilling = { plan };
         }
 
-        return {
+        const nextStudent: Student = {
           ...s,
           ...studentFields,
           lessonType: primaryLessonType,
           billing: nextBilling,
           updatedAt: now,
         };
+        if (cleanedWhatsapp) {
+          nextStudent.whatsapp = cleanedWhatsapp;
+        } else {
+          delete nextStudent.whatsapp;
+        }
+        return nextStudent;
       });
       persistData({ ...appData, students: updatedStudents }, true);
       notify('Dados do aluno atualizados!');
@@ -408,6 +474,9 @@ export function App() {
         createdAt: now,
         updatedAt: now,
       };
+      if (cleanedWhatsapp) {
+        newStudent.whatsapp = cleanedWhatsapp;
+      }
       persistData({ ...appData, students: [newStudent, ...appData.students] }, true);
       setSelectedStudentId(newStudent.id);
       notify(`${newStudent.name} adicionado(a)!`);
@@ -483,6 +552,16 @@ export function App() {
     );
   };
 
+  const handleSetNoClassDates = (nextDates: string[], feedback?: string) => {
+    const cleanDates = Array.from(
+      new Set(nextDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))),
+    ).sort();
+    persistData({ ...appData, noClassDates: cleanDates }, true);
+    if (feedback) {
+      notify(feedback);
+    }
+  };
+
   const handleDeleteStudent = (studentId: string) => {
     const target = appData.students.find((s) => s.id === studentId);
     const updatedStudents = appData.students.filter((s) => s.id !== studentId);
@@ -492,16 +571,45 @@ export function App() {
   };
 
   const handleSaveSong = (values: SongFormValues, existingId?: string) => {
+    const buildSongFields = () => {
+      const base: Omit<Song, 'id' | 'createdAt'> = {
+        instruments: values.instruments,
+        title: values.title,
+        artist: values.artist,
+        level: values.level,
+        chordCount: values.chordCount,
+        chords: values.chords,
+        strumming: values.strumming,
+        hasBarre: values.hasBarre,
+        notes: values.notes,
+      };
+      if (values.musicalKey) {
+        base.musicalKey = values.musicalKey;
+      }
+      if (typeof values.capo === 'number' && values.capo >= 1) {
+        base.capo = values.capo;
+      }
+      if (values.referenceUrl) {
+        base.referenceUrl = values.referenceUrl;
+      }
+      return base;
+    };
+
     if (existingId) {
-      const updatedSongs = appData.songs.map((song) =>
-        song.id === existingId ? { ...song, ...values } : song,
-      );
+      const updatedSongs = appData.songs.map((song) => {
+        if (song.id !== existingId) return song;
+        return {
+          id: song.id,
+          createdAt: song.createdAt,
+          ...buildSongFields(),
+        };
+      });
       persistData({ ...appData, songs: updatedSongs }, true);
       notify('Música atualizada!');
     } else {
       const newSong: Song = {
         id: createId('song'),
-        ...values,
+        ...buildSongFields(),
         createdAt: new Date().toISOString(),
       };
 
@@ -681,6 +789,12 @@ export function App() {
         if (selectedRole) {
           base.guitarRole = selectedRole;
         }
+        if (existing?.customKey) {
+          base.customKey = existing.customKey;
+        }
+        if (typeof existing?.customCapo === 'number') {
+          base.customCapo = existing.customCapo;
+        }
         return base;
       });
 
@@ -798,194 +912,219 @@ export function App() {
           songCount={appData.songs.length}
           user={user}
           syncStatus={syncStatus}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
           onOpenAccount={() => setIsAccountModalOpen(true)}
         >
-          {activeTab === 'alunos' && selectedStudent ? (
-            <StudentDetailView
-              student={selectedStudent}
-              songs={appData.songs}
-              onBack={() => setSelectedStudentId(null)}
-              onEdit={() => {
-                setEditingStudent(selectedStudent);
-                setIsStudentFormOpen(true);
-              }}
-              onDelete={() => handleDeleteStudent(selectedStudent.id)}
-              onUpdateStudent={handleUpdateStudent}
-              onOpenSongPicker={(target) =>
-                setSongPickerState({ isOpen: true, target })
-              }
-              onQuickCreateSongFromTodo={handleQuickCreateSongFromTodo}
-              onQuickStartCustomFutureSong={handleQuickStartCustomFutureSong}
-              onNotify={notify}
-            />
-          ) : activeTab === 'alunos' ? (
-            <StudentsTab
-              students={appData.students}
-              songs={appData.songs}
-              onAddStudent={() => {
-                setEditingStudent(null);
-                setIsStudentFormOpen(true);
-              }}
-              onSelectStudent={(id) => setSelectedStudentId(id)}
-              onLoadSamples={handleLoadSamples}
-            />
-          ) : activeTab === 'planejamento' ? (
-            <PlanningTab
-              students={appData.students}
-              songs={appData.songs}
-              onSelectStudent={(id) => {
-                setSelectedStudentId(id);
-                setActiveTab('alunos');
-              }}
-              onNotify={notify}
-            />
-          ) : activeTab === 'musicas' ? (
-            <SongsTab
-              songs={appData.songs}
-              students={appData.students}
-              onAddSong={() => {
-                setEditingSong(null);
-                setSongPrefill(null);
-                setIsSongFormOpen(true);
-              }}
-              onEditSong={(song) => {
-                setEditingSong(song);
-                setSongPrefill(null);
-                setIsSongFormOpen(true);
-              }}
-              onDeleteSong={handleDeleteSong}
-              onLoadSamples={handleLoadSamples}
-            />
-          ) : activeTab === 'calendario' ? (
-            <CalendarTab
-              students={appData.students}
-              noClassDates={appData.noClassDates || []}
-              onToggleNoClassDate={handleToggleNoClassDate}
-              onSelectStudent={(id) => {
-                setSelectedStudentId(id);
-                setActiveTab('alunos');
-              }}
-              onUpdateStudent={handleUpdateStudent}
-              onNotify={notify}
-            />
-          ) : !isPaymentUnlocked ? (
-            <PaymentPinGate
-              savedPin={appData.paymentPin}
-              onSetPin={handleUpdatePaymentPin}
-              onUnlock={() => setIsPaymentUnlocked(true)}
-            />
-          ) : (
-            <PaymentsTab
-              students={appData.students}
-              paymentDefaults={appData.paymentDefaults}
-              paymentPin={appData.paymentPin}
-              onUpdateStudent={handleUpdateStudent}
-              onUpdateStudentsBatch={handleUpdateStudentsBatch}
-              onSaveStudentBilling={handleSaveStudentBilling}
-              onUpdatePaymentDefaults={handleUpdatePaymentDefaults}
-              onUpdatePaymentPin={handleUpdatePaymentPin}
-              onLockPayments={() => setIsPaymentUnlocked(false)}
-              onSelectStudent={(id) => {
-                setSelectedStudentId(id);
-                setActiveTab('alunos');
-                setIsPaymentUnlocked(false);
-              }}
-              onNotify={notify}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="py-12 flex justify-center">
+                <div className="w-7 h-7 rounded-full border-3 border-amber-200 border-t-amber-600 animate-spin" />
+              </div>
+            }
+          >
+            {activeTab === 'alunos' && selectedStudent ? (
+              <StudentDetailView
+                student={selectedStudent}
+                songs={appData.songs}
+                defaultPackageLessons={appData.paymentDefaults.packageLessonCount}
+                onBack={() => setSelectedStudentId(null)}
+                onEdit={() => {
+                  setEditingStudent(selectedStudent);
+                  setIsStudentFormOpen(true);
+                }}
+                onDelete={() => handleDeleteStudent(selectedStudent.id)}
+                onUpdateStudent={handleUpdateStudent}
+                onOpenSongPicker={(target) =>
+                  setSongPickerState({ isOpen: true, target })
+                }
+                onQuickCreateSongFromTodo={handleQuickCreateSongFromTodo}
+                onQuickStartCustomFutureSong={handleQuickStartCustomFutureSong}
+                onNotify={notify}
+              />
+            ) : activeTab === 'alunos' ? (
+              <StudentsTab
+                students={appData.students}
+                songs={appData.songs}
+                onAddStudent={() => {
+                  setEditingStudent(null);
+                  setIsStudentFormOpen(true);
+                }}
+                onSelectStudent={(id) => setSelectedStudentId(id)}
+                onLoadSamples={handleLoadSamples}
+              />
+            ) : activeTab === 'planejamento' ? (
+              <PlanningTab
+                students={appData.students}
+                songs={appData.songs}
+                onSelectStudent={(id) => {
+                  setSelectedStudentId(id);
+                  setActiveTab('alunos');
+                }}
+                onNotify={notify}
+              />
+            ) : activeTab === 'musicas' ? (
+              <SongsTab
+                songs={appData.songs}
+                students={appData.students}
+                onAddSong={() => {
+                  setEditingSong(null);
+                  setSongPrefill(null);
+                  setIsSongFormOpen(true);
+                }}
+                onEditSong={(song) => {
+                  setEditingSong(song);
+                  setSongPrefill(null);
+                  setIsSongFormOpen(true);
+                }}
+                onDeleteSong={handleDeleteSong}
+                onLoadSamples={handleLoadSamples}
+              />
+            ) : activeTab === 'calendario' ? (
+              <CalendarTab
+                students={appData.students}
+                noClassDates={appData.noClassDates || []}
+                defaultPackageLessons={appData.paymentDefaults.packageLessonCount}
+                onToggleNoClassDate={handleToggleNoClassDate}
+                onSetNoClassDates={handleSetNoClassDates}
+                onSelectStudent={(id) => {
+                  setSelectedStudentId(id);
+                  setActiveTab('alunos');
+                }}
+                onUpdateStudent={handleUpdateStudent}
+                onNotify={notify}
+              />
+            ) : !isPaymentUnlocked ? (
+              <PaymentPinGate
+                savedPin={appData.paymentPin}
+                onSetPin={handleUpdatePaymentPin}
+                onUnlock={() => setIsPaymentUnlocked(true)}
+              />
+            ) : (
+              <PaymentsTab
+                students={appData.students}
+                paymentDefaults={appData.paymentDefaults}
+                paymentPin={appData.paymentPin}
+                onUpdateStudent={handleUpdateStudent}
+                onUpdateStudentsBatch={handleUpdateStudentsBatch}
+                onSaveStudentBilling={handleSaveStudentBilling}
+                onUpdatePaymentDefaults={handleUpdatePaymentDefaults}
+                onUpdatePaymentPin={handleUpdatePaymentPin}
+                onLockPayments={() => setIsPaymentUnlocked(false)}
+                onSelectStudent={(id) => {
+                  setSelectedStudentId(id);
+                  setActiveTab('alunos');
+                  setIsPaymentUnlocked(false);
+                }}
+                onNotify={notify}
+              />
+            )}
+          </Suspense>
         </Layout>
       )}
 
-      {/* Modais */}
-      <StudentFormModal
-        isOpen={isStudentFormOpen}
-        initialStudent={editingStudent}
-        onClose={() => {
-          setIsStudentFormOpen(false);
-          setEditingStudent(null);
-        }}
-        onSave={handleSaveStudent}
-      />
+      {/* Modais carregados sob demanda */}
+      <Suspense fallback={null}>
+        {isStudentFormOpen && (
+          <StudentFormModal
+            isOpen={isStudentFormOpen}
+            initialStudent={editingStudent}
+            onClose={() => {
+              setIsStudentFormOpen(false);
+              setEditingStudent(null);
+            }}
+            onSave={handleSaveStudent}
+          />
+        )}
 
-      <SongFormModal
-        isOpen={isSongFormOpen}
-        initialSong={editingSong}
-        prefillTitle={songPrefill?.title}
-        prefillArtist={songPrefill?.artist}
-        onClose={() => {
-          setIsSongFormOpen(false);
-          setEditingSong(null);
-          setSongPrefill(null);
-        }}
-        onSave={handleSaveSong}
-      />
+        {isSongFormOpen && (
+          <SongFormModal
+            isOpen={isSongFormOpen}
+            initialSong={editingSong}
+            prefillTitle={songPrefill?.title}
+            prefillArtist={songPrefill?.artist}
+            onClose={() => {
+              setIsSongFormOpen(false);
+              setEditingSong(null);
+              setSongPrefill(null);
+            }}
+            onSave={handleSaveSong}
+          />
+        )}
 
-      {selectedStudent && (
-        <SongPickerModal
-          isOpen={songPickerState.isOpen}
-          title={
-            songPickerState.target === 'working'
-              ? 'Músicas do conteúdo da aula'
-              : songPickerState.target === 'future'
-                ? 'Músicas para o repertório futuro'
-                : 'Músicas para a próxima aula'
-          }
-          songs={appData.songs}
-          selectedIds={songPickerSelectedIds}
-          allowGuitarRole={
-            songPickerState.target !== 'future' &&
-            selectedStudent.lessonTypes.includes('Guitarra')
-          }
-          initialRoles={songPickerInitialRoles}
-          onClose={() => setSongPickerState((prev) => ({ ...prev, isOpen: false }))}
-          onConfirm={handleConfirmSongPicker}
-          onCreateNewSong={() => {
-            const target = songPickerState.target;
-            setSongPickerState((prev) => ({ ...prev, isOpen: false }));
-            setEditingSong(null);
-            setSongPrefill({
-              title: '',
-              artist: '',
-              attachToStudentId: selectedStudent.id,
-              attachTarget: target,
-            });
-            setIsSongFormOpen(true);
-          }}
-        />
-      )}
+        {selectedStudent && songPickerState.isOpen && (
+          <SongPickerModal
+            isOpen={songPickerState.isOpen}
+            title={
+              songPickerState.target === 'working'
+                ? 'Músicas do conteúdo da aula'
+                : songPickerState.target === 'future'
+                  ? 'Músicas para o repertório futuro'
+                  : 'Músicas para a próxima aula'
+            }
+            songs={appData.songs}
+            selectedIds={songPickerSelectedIds}
+            allowGuitarRole={
+              songPickerState.target !== 'future' &&
+              selectedStudent.lessonTypes.includes('Guitarra')
+            }
+            initialRoles={songPickerInitialRoles}
+            onClose={() => setSongPickerState((prev) => ({ ...prev, isOpen: false }))}
+            onConfirm={handleConfirmSongPicker}
+            onCreateNewSong={() => {
+              const target = songPickerState.target;
+              setSongPickerState((prev) => ({ ...prev, isOpen: false }));
+              setEditingSong(null);
+              setSongPrefill({
+                title: '',
+                artist: '',
+                attachToStudentId: selectedStudent.id,
+                attachTarget: target,
+              });
+              setIsSongFormOpen(true);
+            }}
+          />
+        )}
 
-      <FirebaseConfigModal
-        isOpen={isFirebaseModalOpen}
-        onClose={() => setIsFirebaseModalOpen(false)}
-        onConfigured={(needsReload) => {
-          setIsFirebaseModalOpen(false);
-          setFirebaseReady(true);
-          if (needsReload) {
-            window.location.reload();
-          } else {
-            notify('Firebase configurado! Agora você já pode entrar com Google.');
-          }
-        }}
-      />
+        {isFirebaseModalOpen && (
+          <FirebaseConfigModal
+            isOpen={isFirebaseModalOpen}
+            onClose={() => setIsFirebaseModalOpen(false)}
+            onConfigured={(needsReload) => {
+              setIsFirebaseModalOpen(false);
+              setFirebaseReady(true);
+              if (needsReload) {
+                window.location.reload();
+              } else {
+                notify('Firebase configurado! Agora você já pode entrar com Google.');
+              }
+            }}
+          />
+        )}
 
-      <AccountModal
-        isOpen={isAccountModalOpen}
-        user={user}
-        isLocalMode={isLocalMode}
-        isFirebaseReady={firebaseReady}
-        syncStatus={syncStatus}
-        appData={appData}
-        hasPaymentPin={Boolean(appData.paymentPin)}
-        onClose={() => setIsAccountModalOpen(false)}
-        onGoogleLogin={handleGoogleLogin}
-        onOpenFirebaseConfig={() => setIsFirebaseModalOpen(true)}
-        onImportData={(imported) => {
-          persistData(imported || createEmptyAppData(), true);
-        }}
-        onResetPaymentPin={handleResetPaymentPin}
-        onLogout={handleLogout}
-        onNotify={notify}
-      />
+        {isAccountModalOpen && (
+          <AccountModal
+            isOpen={isAccountModalOpen}
+            user={user}
+            isLocalMode={isLocalMode}
+            isFirebaseReady={firebaseReady}
+            syncStatus={syncStatus}
+            appData={appData}
+            hasPaymentPin={Boolean(appData.paymentPin)}
+            theme={theme}
+            onChangeTheme={setTheme}
+            onClose={() => setIsAccountModalOpen(false)}
+            onGoogleLogin={handleGoogleLogin}
+            onOpenFirebaseConfig={() => setIsFirebaseModalOpen(true)}
+            onImportData={(imported) => {
+              persistData(imported || createEmptyAppData(), true);
+            }}
+            onResetPaymentPin={handleResetPaymentPin}
+            onLogout={handleLogout}
+            onNotify={notify}
+          />
+        )}
+      </Suspense>
 
       {/* Toast flutuante */}
       {toastMessage && (

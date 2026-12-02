@@ -5,12 +5,14 @@ import {
   Download,
   KeyRound,
   LogOut,
+  Moon,
   Settings2,
   Smartphone,
+  Sun,
   Upload,
   X,
 } from 'lucide-react';
-import type { AppData, SyncStatus } from '../types';
+import type { AppData, AppTheme, SyncStatus } from '../types';
 import { exportDataToJson, parseImportedJson } from '../services/storage';
 
 interface AccountModalProps {
@@ -21,6 +23,8 @@ interface AccountModalProps {
   syncStatus: SyncStatus;
   appData: AppData;
   hasPaymentPin: boolean;
+  theme: AppTheme;
+  onChangeTheme: (theme: AppTheme) => void;
   onClose: () => void;
   onGoogleLogin: () => void;
   onOpenFirebaseConfig: () => void;
@@ -38,6 +42,8 @@ export function AccountModal({
   syncStatus,
   appData,
   hasPaymentPin,
+  theme,
+  onChangeTheme,
   onClose,
   onGoogleLogin,
   onOpenFirebaseConfig,
@@ -70,8 +76,8 @@ export function AccountModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-stone-950/50 backdrop-blur-xs sm:p-4">
-      <div className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-xl border border-stone-200 overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-stone-100">
+      <div className="w-full max-w-md max-h-[92dvh] bg-white rounded-t-3xl sm:rounded-3xl shadow-xl border border-stone-200 flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-stone-100 shrink-0">
           <h2 className="text-base font-bold text-stone-900">Conta e Backup</h2>
           <button
             type="button"
@@ -83,7 +89,7 @@ export function AccountModal({
           </button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="overflow-y-auto p-5 space-y-4">
           {/* Perfil / Modo */}
           <div className="rounded-2xl bg-stone-50 border border-stone-200/80 p-4 flex items-center gap-3.5">
             {user ? (
@@ -154,6 +160,41 @@ export function AccountModal({
               </span>
             </button>
           )}
+
+          {/* Aparência (Claro / Escuro) */}
+          <div className="space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-stone-400">
+              Aparência
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                aria-pressed={theme === 'light'}
+                onClick={() => onChangeTheme('light')}
+                className={`min-h-[42px] rounded-2xl border px-3 py-2 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                  theme === 'light'
+                    ? 'bg-stone-900 text-white border-stone-900'
+                    : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                }`}
+              >
+                <Sun className="w-4 h-4 text-amber-500" />
+                <span>Claro</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={theme === 'dark'}
+                onClick={() => onChangeTheme('dark')}
+                className={`min-h-[42px] rounded-2xl border px-3 py-2 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                  theme === 'dark'
+                    ? 'bg-stone-900 text-white border-stone-900'
+                    : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                }`}
+              >
+                <Moon className="w-4 h-4 text-amber-400" />
+                <span>Escuro</span>
+              </button>
+            </div>
+          </div>
 
           {/* Backup JSON */}
           <div className="space-y-2">

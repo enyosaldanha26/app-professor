@@ -38,6 +38,7 @@ export function PaymentDefaultsModal({
   const [installment40Text, setInstallment40Text] = useState('233.33');
   const [unit40Text, setUnit40Text] = useState('70');
   const [lastEdited40, setLastEdited40] = useState<EditedDefaultField>('total');
+  const [siblingDiscountText, setSiblingDiscountText] = useState('0');
 
   useEffect(() => {
     if (!isOpen) return;
@@ -61,6 +62,7 @@ export function PaymentDefaultsModal({
     setInstallment40Text(formatEditableNumber(tot40 / 6));
     setUnit40Text(formatEditableNumber(calculatePricePerLesson(tot40, lessons)));
     setLastEdited40('total');
+    setSiblingDiscountText(formatEditableNumber(defaults.siblingDiscountPercent ?? 0));
   }, [isOpen, defaults]);
 
   if (!isOpen) return null;
@@ -150,12 +152,17 @@ export function PaymentDefaultsModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const siblingDiscountPercent = Math.min(
+      100,
+      Math.max(0, Math.round(parseMoneyInput(siblingDiscountText) * 100) / 100),
+    );
     onSave({
       packageTotal30Min: total30Num,
       packageTotal40Min: total40Num,
       lesson30Min: unit30,
       lesson40Min: unit40,
       packageLessonCount: parsedLessons,
+      siblingDiscountPercent,
     });
   };
 
@@ -345,6 +352,24 @@ export function PaymentDefaultsModal({
                 </p>
               </div>
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-stone-700 mb-1">
+              Desconto padrão para irmãos (%)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              step="0.5"
+              value={siblingDiscountText}
+              onChange={(e) => setSiblingDiscountText(e.target.value)}
+              className="w-full min-h-[44px] rounded-2xl border border-stone-200 px-3.5 py-2 text-base sm:text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
+            />
+            <p className="text-[11px] text-stone-500 mt-1">
+              Aplicado automaticamente ao vincular irmãos no pacote (ex.: 10%).
+            </p>
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-2">

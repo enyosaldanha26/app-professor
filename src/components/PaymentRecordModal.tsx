@@ -1,8 +1,17 @@
 import { useEffect, useState } from 'react';
-import { CalendarCheck, CheckCircle2, Clock, Copy, Users, X } from 'lucide-react';
+import {
+  CalendarCheck,
+  CheckCircle2,
+  Clock,
+  Copy,
+  MessageCircle,
+  Users,
+  X,
+} from 'lucide-react';
 import type { PaymentMethod, Student, StudentPaymentRecord } from '../types';
 import {
   PAYMENT_METHODS,
+  buildWhatsAppUrl,
   formatCurrencyBRL,
   formatDateBR,
   formatMonthLabelBR,
@@ -13,6 +22,7 @@ import {
 interface PaymentRecordModalProps {
   isOpen: boolean;
   student: Student | null;
+  whatsapp?: string;
   monthKey: string;
   expectedAmount: number;
   isCashSemesterPackage: boolean;
@@ -41,6 +51,7 @@ interface PaymentRecordModalProps {
 export function PaymentRecordModal({
   isOpen,
   student,
+  whatsapp,
   monthKey,
   expectedAmount,
   isCashSemesterPackage,
@@ -147,12 +158,15 @@ export function PaymentRecordModal({
     );
   };
 
-  const handleCopyReceipt = () => {
+  const buildReceiptText = () => {
     const effectiveDate = formatDateBR(paidAt || getTodayLocalISO());
     const methodPart = paymentMethod ? ` via ${paymentMethod}` : '';
     const refLabel = customSubtitle || formatMonthLabelBR(monthKey);
-    const receipt = `Recibo — ${student.name}: Pagamento referente a ${refLabel} (${formatCurrencyBRL(parsedAmount)})${methodPart}, pago em ${effectiveDate}. Obrigado!`;
-    onCopyReceipt(receipt);
+    return `Recibo — ${student.name}: Pagamento referente a ${refLabel} (${formatCurrencyBRL(parsedAmount)})${methodPart}, pago em ${effectiveDate}. Obrigado!`;
+  };
+
+  const handleCopyReceipt = () => {
+    onCopyReceipt(buildReceiptText());
   };
 
   return (
@@ -317,14 +331,25 @@ export function PaymentRecordModal({
                   </label>
                 )}
 
-              <button
-                type="button"
-                onClick={handleCopyReceipt}
-                className="w-full min-h-[40px] rounded-2xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Copy className="w-3.5 h-3.5 text-amber-600" />
-                <span>Copiar recibo para WhatsApp</span>
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <a
+                  href={buildWhatsAppUrl(whatsapp ?? student.whatsapp, buildReceiptText())}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[40px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>Enviar WhatsApp</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={handleCopyReceipt}
+                  className="min-h-[40px] rounded-2xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5 text-amber-600" />
+                  <span>Copiar recibo</span>
+                </button>
+              </div>
             </>
           )}
 
@@ -352,6 +377,7 @@ export function PaymentRecordModal({
 interface FamilyPaymentModalProps {
   isOpen: boolean;
   familyLabel: string;
+  whatsapp?: string;
   memberNames: string[];
   memberCount: number;
   monthKey: string;
@@ -379,6 +405,7 @@ interface FamilyPaymentModalProps {
 export function FamilyPaymentModal({
   isOpen,
   familyLabel,
+  whatsapp,
   memberNames,
   memberCount,
   monthKey,
@@ -453,12 +480,15 @@ export function FamilyPaymentModal({
     );
   };
 
-  const handleCopyFamilyReceipt = () => {
+  const buildFamilyReceiptText = () => {
     const effectiveDate = formatDateBR(paidAt || getTodayLocalISO());
     const methodPart = paymentMethod ? ` via ${paymentMethod}` : '';
     const membersPart = memberNames.length > 0 ? ` (${memberNames.join(' e ')})` : '';
-    const receipt = `Recibo — ${familyLabel}${membersPart}: Pagamento referente a ${formatMonthLabelBR(monthKey)} (${formatCurrencyBRL(parsedAmount)})${methodPart}, pago em ${effectiveDate}. Obrigado!`;
-    onCopyReceipt(receipt);
+    return `Recibo — ${familyLabel}${membersPart}: Pagamento referente a ${formatMonthLabelBR(monthKey)} (${formatCurrencyBRL(parsedAmount)})${methodPart}, pago em ${effectiveDate}. Obrigado!`;
+  };
+
+  const handleCopyFamilyReceipt = () => {
+    onCopyReceipt(buildFamilyReceiptText());
   };
 
   return (
@@ -615,14 +645,25 @@ export function FamilyPaymentModal({
                 </label>
               )}
 
-              <button
-                type="button"
-                onClick={handleCopyFamilyReceipt}
-                className="w-full min-h-[40px] rounded-2xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Copy className="w-3.5 h-3.5 text-amber-600" />
-                <span>Copiar recibo da família para WhatsApp</span>
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <a
+                  href={buildWhatsAppUrl(whatsapp, buildFamilyReceiptText())}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[40px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>Enviar WhatsApp</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={handleCopyFamilyReceipt}
+                  className="min-h-[40px] rounded-2xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5 text-amber-600" />
+                  <span>Copiar recibo</span>
+                </button>
+              </div>
             </>
           )}
 

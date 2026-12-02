@@ -3,6 +3,7 @@ import type {
   FamilyRelation,
   GuitarRole,
   InstrumentType,
+  MakeupReason,
   PaymentCondition,
   PaymentDefaults,
   PaymentMethod,
@@ -61,6 +62,37 @@ export const SONG_PERFORMANCE_LEVELS: SongPerformance[] = [
 
 export const GUITAR_ROLES: GuitarRole[] = ['Base', 'Riff', 'Solo'];
 
+export const MUSICAL_KEYS: string[] = [
+  'C',
+  'Cm',
+  'C#',
+  'C#m',
+  'D',
+  'Dm',
+  'Eb',
+  'Ebm',
+  'E',
+  'Em',
+  'F',
+  'Fm',
+  'F#',
+  'F#m',
+  'G',
+  'Gm',
+  'Ab',
+  'Abm',
+  'A',
+  'Am',
+  'Bb',
+  'Bbm',
+  'B',
+  'Bm',
+];
+
+export const CAPO_OPTIONS: number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+
+export const MAKEUP_REASONS: MakeupReason[] = ['Aviso 24h', 'Doença'];
+
 export const DURATION_OPTIONS = [30, 40];
 
 export const PAYMENT_PLANS: PaymentPlan[] = [
@@ -101,6 +133,7 @@ export const DEFAULT_PAYMENT_VALUES: PaymentDefaults = {
   lesson30Min: 55,
   lesson40Min: 70,
   packageLessonCount: 20,
+  siblingDiscountPercent: 0,
 };
 
 export const MONTH_NAMES_PT: string[] = [
@@ -587,4 +620,192 @@ export function getPerformanceStyles(performance: SongPerformance): {
         activeButton: 'bg-emerald-600 text-white border-emerald-600',
       };
   }
+}
+
+export function normalizeExternalUrl(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (/^(javascript|data|vbscript):/i.test(trimmed)) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
+export function formatCapoLabel(capo?: number | null): string {
+  if (typeof capo !== 'number' || Number.isNaN(capo) || capo < 1 || capo > 12) {
+    return '';
+  }
+  return `Capo ${Math.round(capo)}ª`;
+}
+
+export function formatPhoneDisplay(phone?: string): string {
+  return (phone || '').trim();
+}
+
+export function buildWhatsAppUrl(phone: string | undefined, message: string): string {
+  let digits = (phone || '').replace(/\D/g, '');
+  if (digits.length === 10 || digits.length === 11) {
+    digits = `55${digits}`;
+  }
+  const encodedText = encodeURIComponent(message);
+  if (digits.length >= 12) {
+    return `https://wa.me/${digits}?text=${encodedText}`;
+  }
+  return `https://wa.me/?text=${encodedText}`;
+}
+
+export interface PackageLessonProgress {
+  plan: PaymentPlan;
+  givenCount: number;
+  ineligibleMissedCount: number;
+  pendingMakeupCount: number;
+  consumedCount: number;
+  targetLessons: number | null;
+  periodLabel: string;
+}
+
+export function getPackageLessonProgress(
+  student: Pick<Student, 'history' | 'billing'>,
+  monthKey: string,
+  defaultPackageLessons = 20,
+): PackageLessonProgress {
+  const plan: PaymentPlan = student.billing?.plan || 'Pacote Semestral';
+  const history = student.history || [];
+
+  let scopedRecords = history;
+  let targetLessons: number | null = null;
+  let periodLabel = 'no mês';
+
+  if (plan === 'Pacote Semestral') {
+    const semMonths = new Set(getSemesterInfo(monthKey).months);
+    scopedRecords = history.filter((rec) => semMonths.has(rec.date.slice(0, 7)));
+    targetLessons =
+      typeof student.billing?.packageLessons === 'number' &&
+      student.billing.packageLessons > 0
+        ? Math.round(student.billing.packageLessons)
+        : defaultPackageLessons || 20;
+    periodLabel = 'no semestre';
+  } else if (plan === 'Pacote Mensal') {
+    scopedRecords = history.filter((rec) => rec.date.startsWith(`${monthKey}-`));
+    targetLessons =
+      typeof student.billing?.packageLessons === 'number' &&
+      student.billing.packageLessons > 0
+        ? Math.round(student.billing.packageLessons)
+        : 4;
+    periodLabel = 'no mês';
+  } else {
+    scopedRecords = history.filter((rec) => rec.date.startsWith(`${monthKey}-`));
+    targetLessons = null;
+    periodLabel = 'no mês';
+  }
+
+  let givenCount = 0;
+  let ineligibleMissedCount = 0;
+  let pendingMakeupCount = 0;
+
+  for (const rec of scopedRecords) {
+    if (isLessonPresent(rec)) {
+      givenCount += 1;
+    } else if (rec.attendance === 'missed') {
+      if (rec.makeupEligibility === 'ineligible') {
+        ineligibleMissedCount += 1;
+      } else if (
+        rec.makeupEligibility === 'eligible' &&
+        !rec.makeupCompletedDate
+      ) {
+        pendingMakeupCount += 1;
+      }
+    }
+  }
+
+  return {
+    plan,
+    givenCount,
+    ineligibleMissedCount,
+    pendingMakeupCount,
+    consumedCount: givenCount + ineligibleMissedCount,
+    targetLessons,
+    periodLabel,
+  };
+}
+
+export interface UpcomingBirthday {
+  student: Student;
+  daysUntil: number;
+  turningAge: number;
+  dayMonthBR: string;
+}
+
+export function getUpcomingBirthdays(
+  students: Student[],
+  daysAhead = 7,
+): UpcomingBirthday[] {
+  const now = new Date();
+  const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const list: UpcomingBirthday[] = [];
+
+  for (const student of students) {
+    if (!student.birthDate || !/^\d{4}-\d{2}-\d{2}$/.test(student.birthDate)) {
+      continue;
+    }
+    const [by, bm, bd] = student.birthDate.split('-').map(Number);
+    if (!by || !bm || !bd || bm < 1 || bm > 12 || bd < 1 || bd > 31) continue;
+
+    let candidateYear = now.getFullYear();
+    const makeCandidate = (y: number) => {
+      const d = new Date(y, bm - 1, bd);
+      return d.getMonth() !== bm - 1 ? new Date(y, bm, 0) : d;
+    };
+
+    let candidate = makeCandidate(candidateYear);
+    let diffDays = Math.round(
+      (candidate.getTime() - todayMidnight.getTime()) / (1000 * 60 * 60 * 24),
+    );
+    if (diffDays < 0) {
+      candidateYear += 1;
+      candidate = makeCandidate(candidateYear);
+      diffDays = Math.round(
+        (candidate.getTime() - todayMidnight.getTime()) / (1000 * 60 * 60 * 24),
+      );
+    }
+
+    if (diffDays >= 0 && diffDays <= daysAhead) {
+      list.push({
+        student,
+        daysUntil: diffDays,
+        turningAge: Math.max(0, candidateYear - by),
+        dayMonthBR: `${String(bd).padStart(2, '0')}/${String(bm).padStart(2, '0')}`,
+      });
+    }
+  }
+
+  list.sort(
+    (a, b) => a.daysUntil - b.daysUntil || a.student.name.localeCompare(b.student.name),
+  );
+  return list;
+}
+
+export function expandDateRangeISO(
+  startISO: string,
+  endISO: string,
+  maxDays = 60,
+): string[] {
+  const s = parseLocalISODate(startISO);
+  const e = parseLocalISODate(endISO);
+  if (!s || !e) return [];
+
+  const from = s.getTime() <= e.getTime() ? s : e;
+  const to = s.getTime() <= e.getTime() ? e : s;
+  const totalDays =
+    Math.round((to.getTime() - from.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+  const count = Math.min(Math.max(1, totalDays), maxDays);
+
+  const dates: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const d = new Date(from.getFullYear(), from.getMonth(), from.getDate() + i);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    dates.push(`${yyyy}-${mm}-${dd}`);
+  }
+  return dates;
 }
