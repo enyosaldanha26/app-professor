@@ -18,6 +18,7 @@ import {
   formatTimeBR,
   getInstrumentStyles,
   getTodayWeekdayBR,
+  isLessonPresent,
 } from '../utils/date';
 
 interface PlanningTabProps {
@@ -58,7 +59,7 @@ export function PlanningTab({
       const notes = (student.nextLessonNotes || '').trim();
       const nothingNew = Boolean(student.nextLessonNothingNew);
       const hasContentPendingLesson = (student.history || []).some(
-        (rec) => rec.attendance !== 'missed' && rec.contentPending,
+        (rec) => isLessonPresent(rec) && rec.contentPending,
       );
       const hasItemsToBring =
         !nothingNew &&

@@ -129,6 +129,7 @@ export function createEmptyAppData(): AppData {
     customRhythms: [],
     paymentDefaults: { ...DEFAULT_PAYMENT_VALUES },
     paymentPin: '',
+    noClassDates: [],
     updatedAt: '',
   };
 }
@@ -190,7 +191,11 @@ function normalizeHistoryRecord(raw: Partial<LessonRecord>): LessonRecord {
     nextLessonToLearn: Array.isArray(raw.nextLessonToLearn) ? raw.nextLessonToLearn.map(String) : [],
     nextLessonNotes: String(raw.nextLessonNotes || ''),
   };
-  if (raw.attendance === 'present' || raw.attendance === 'missed') {
+  if (
+    raw.attendance === 'present' ||
+    raw.attendance === 'missed' ||
+    raw.attendance === 'no_class'
+  ) {
     entry.attendance = raw.attendance;
   }
   if (raw.contentPending === true) {
@@ -422,6 +427,15 @@ export function normalizeAppData(raw: unknown): AppData {
   }
   const obj = raw as Partial<AppData>;
   const rawPin = typeof obj.paymentPin === 'string' ? obj.paymentPin.trim() : '';
+  const noClassDates = Array.isArray(obj.noClassDates)
+    ? Array.from(
+        new Set(
+          obj.noClassDates
+            .map(String)
+            .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)),
+        ),
+      ).sort()
+    : [];
   return {
     students: Array.isArray(obj.students) ? obj.students.map(normalizeStudent) : [],
     songs: Array.isArray(obj.songs) ? obj.songs.map(normalizeSong) : [],
@@ -432,6 +446,7 @@ export function normalizeAppData(raw: unknown): AppData {
       obj.paymentDefaults as (Partial<PaymentDefaults> & Record<string, unknown>) | undefined,
     ),
     paymentPin: /^\d{4}$/.test(rawPin) ? rawPin : '',
+    noClassDates,
     updatedAt: obj.updatedAt ? String(obj.updatedAt) : '',
   };
 }

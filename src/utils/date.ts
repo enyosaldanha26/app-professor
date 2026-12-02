@@ -169,6 +169,12 @@ export function getStudentAge(
   return student.age;
 }
 
+export function isLessonPresent(
+  rec: Pick<{ attendance?: 'present' | 'missed' | 'no_class' }, 'attendance'>,
+): boolean {
+  return rec.attendance !== 'missed' && rec.attendance !== 'no_class';
+}
+
 export function formatTimeWithTeacher(startedMonth?: string): string {
   if (!startedMonth || !/^\d{4}-\d{2}$/.test(startedMonth)) return '';
   const [startY, startM] = startedMonth.split('-').map(Number);

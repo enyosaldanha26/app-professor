@@ -43,6 +43,7 @@ import {
   getCurrentMonthKey,
   getSemesterInfo,
   getTodayLocalISO,
+  isLessonPresent,
   isPaymentOverdue,
 } from '../utils/date';
 import {
@@ -165,6 +166,10 @@ export function PaymentsTab({
   const [planFilter, setPlanFilter] = useState<PlanFilter>('all');
   const [showPlanFilter, setShowPlanFilter] = useState(false);
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+  const [quickPriceStudentId, setQuickPriceStudentId] = useState<string | null>(
+    null,
+  );
+  const [quickPriceText, setQuickPriceText] = useState<string>('');
 
   const toggleExpanded = (key: string) => {
     setExpandedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -261,7 +266,7 @@ export function PaymentsTab({
           ? (student.history || [])
               .filter(
                 (rec) =>
-                  rec.attendance !== 'missed' && rec.date.startsWith(`${monthKey}-`),
+                  isLessonPresent(rec) && rec.date.startsWith(`${monthKey}-`),
               )
               .sort((a, b) => a.date.localeCompare(b.date))
           : [];
@@ -405,7 +410,7 @@ export function PaymentsTab({
         if (item.plan === 'Aula Individual') {
           const lessonsInMonth = (item.student.history || []).filter(
             (rec) =>
-              rec.attendance !== 'missed' && rec.date.startsWith(`${mKey}-`),
+              isLessonPresent(rec) && rec.date.startsWith(`${mKey}-`),
           );
           for (const rec of lessonsInMonth) {
             eligible += 1;
@@ -713,7 +718,7 @@ export function PaymentsTab({
       if (m.plan === 'Aula Individual') {
         individualMemberCount += 1;
         const lessons = (m.student.history || []).filter(
-          (r) => r.attendance !== 'missed' && r.date.startsWith(`${targetMonthKey}-`),
+          (r) => isLessonPresent(r) && r.date.startsWith(`${targetMonthKey}-`),
         );
         if (lessons.length > 0) {
           applicableCount += 1;
@@ -830,7 +835,7 @@ export function PaymentsTab({
 
     const individualExpectedTotal = individualMembers.reduce((acc, m) => {
       const count = (m.student.history || []).filter(
-        (r) => r.attendance !== 'missed' && r.date.startsWith(`${targetMonthKey}-`),
+        (r) => isLessonPresent(r) && r.date.startsWith(`${targetMonthKey}-`),
       ).length;
       return acc + count * m.finalAmount;
     }, 0);
@@ -854,7 +859,7 @@ export function PaymentsTab({
     const updated = configuredMembers.map((item) => {
       if (item.plan === 'Aula Individual') {
         const nextHistory = (item.student.history || []).map((rec) => {
-          if (rec.attendance === 'missed' || !rec.date.startsWith(`${targetMonthKey}-`)) {
+          if (!isLessonPresent(rec) || !rec.date.startsWith(`${targetMonthKey}-`)) {
             return rec;
           }
           const baseRec: LessonRecord = {
@@ -1062,7 +1067,7 @@ export function PaymentsTab({
 
             if (isIndividual) {
               const lessonsInM = (item.student.history || []).filter(
-                (r) => r.attendance !== 'missed' && r.date.startsWith(`${mKey}-`),
+                (r) => isLessonPresent(r) && r.date.startsWith(`${mKey}-`),
               );
               if (lessonsInM.length === 0) {
                 muted = true;
@@ -1201,6 +1206,132 @@ export function PaymentsTab({
       groupKey: group.key,
       monthKey,
     });
+  };
+
+  const handleStartQuickEditPrice = (item: ResolvedStudentBilling) => {
+    if (quickPriceStudentId === item.student.id) {
+      setQuickPriceStudentId(null);
+      return;
+    }
+    setQuickPriceStudentId(item.student.id);
+    setQuickPriceText(String(item.pricePerLesson));
+  };
+
+  const handleSaveQuickEditPrice = (item: ResolvedStudentBilling) => {
+    const parsedUnit = Math.max(
+      0,
+      Math.round((Number(quickPriceText.replace(',', '.')) || 0) * 100) / 100,
+    );
+    const lessons =
+      item.plan === 'Aula Individual' ? 1 : item.packageLessons || 20;
+    const installments =
+      item.plan === 'Pacote Semestral' ? item.installments || 6 : 1;
+    const newPackageTotal = Math.round(parsedUnit * lessons * 100) / 100;
+    const newInstallment =
+      Math.round((newPackageTotal / installments) * 100) / 100;
+
+    const nextBilling: StudentBilling = {
+      plan: item.plan,
+      packageLessons: lessons,
+      installments,
+      packageTotalAmount: newPackageTotal,
+      baseAmount: newInstallment,
+      discountPercent: 0,
+      finalAmount: newInstallment,
+      dueDay: item.dueDay,
+      familyRelation: item.familyRelation,
+    };
+    const cond =
+      item.student.billing?.paymentCondition ||
+      (item.plan === 'Pacote Semestral' ? '6x' : 'À vista');
+    nextBilling.paymentCondition = cond;
+    if (item.guardianName) nextBilling.guardianName = item.guardianName;
+    if (item.familyGroupId) nextBilling.familyGroupId = item.familyGroupId;
+
+    onUpdateStudent(
+      {
+        ...item.student,
+        billing: nextBilling,
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+    setQuickPriceStudentId(null);
+    onNotify(
+      `Valor por aula de ${item.student.name} atualizado para ${formatCurrencyBRL(parsedUnit)}!`,
+    );
+  };
+
+  const renderQuickLessonPriceEditor = (item: ResolvedStudentBilling) => {
+    const previewUnit = Math.max(
+      0,
+      Math.round((Number(quickPriceText.replace(',', '.')) || 0) * 100) / 100,
+    );
+    const lessons =
+      item.plan === 'Aula Individual' ? 1 : item.packageLessons || 20;
+    const installments =
+      item.plan === 'Pacote Semestral' ? item.installments || 6 : 1;
+    const previewTotal = Math.round(previewUnit * lessons * 100) / 100;
+    const previewInstallment =
+      Math.round((previewTotal / installments) * 100) / 100;
+
+    return (
+      <div className="rounded-2xl bg-amber-50/90 border border-amber-200 p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <label className="text-[11px] font-bold text-amber-950">
+            Editar valor por aula ({item.student.name.split(' ')[0]})
+          </label>
+          <span className="text-[10px] font-semibold text-amber-800">
+            {lessons} {lessons === 1 ? 'aula' : 'aulas'}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <input
+            type="number"
+            min={0}
+            step="0.01"
+            autoFocus
+            aria-label={`Novo valor por aula de ${item.student.name}`}
+            value={quickPriceText}
+            onChange={(e) => setQuickPriceText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleSaveQuickEditPrice(item);
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                setQuickPriceStudentId(null);
+              }
+            }}
+            className="min-w-0 flex-1 min-h-[38px] rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-base sm:text-sm font-bold text-stone-900 focus:outline-none focus:ring-2 focus:ring-amber-500"
+          />
+          <button
+            type="button"
+            onClick={() => handleSaveQuickEditPrice(item)}
+            className="min-h-[38px] rounded-xl bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 text-xs font-bold cursor-pointer shrink-0"
+          >
+            Salvar
+          </button>
+          <button
+            type="button"
+            onClick={() => setQuickPriceStudentId(null)}
+            className="min-h-[38px] rounded-xl bg-white border border-stone-200 hover:bg-stone-50 text-stone-600 px-2.5 py-1.5 text-xs font-semibold cursor-pointer shrink-0"
+          >
+            Cancelar
+          </button>
+        </div>
+
+        <p className="text-[11px] text-amber-900 font-medium">
+          {installments > 1
+            ? `Total: ${formatCurrencyBRL(previewTotal)} • ${installments}x de ${formatCurrencyBRL(previewInstallment)}`
+            : item.plan === 'Aula Individual'
+              ? `Cobrança por aula: ${formatCurrencyBRL(previewTotal)}`
+              : `Total do pacote: ${formatCurrencyBRL(previewTotal)}`}
+          {item.discountPercent > 0 ? ' (zera o % de desconto anterior)' : ''}
+        </p>
+      </div>
+    );
   };
 
   const handleApplyCalculatorDiscount = (
@@ -1826,9 +1957,15 @@ export function PaymentsTab({
 
                                   {item.hasBilling ? (
                                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                                      <span className="font-bold text-amber-800 bg-amber-50 border border-amber-200/80 rounded-lg px-2 py-0.5 text-[11px]">
-                                        {formatCurrencyBRL(item.pricePerLesson)}/aula
-                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleStartQuickEditPrice(item)}
+                                        aria-label={`Editar valor por aula de ${item.student.name}`}
+                                        className="font-bold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-300/90 rounded-lg px-2 py-0.5 text-[11px] inline-flex items-center gap-1 cursor-pointer transition"
+                                      >
+                                        <span>{formatCurrencyBRL(item.pricePerLesson)}/aula</span>
+                                        <Edit3 className="w-2.5 h-2.5 text-amber-700" />
+                                      </button>
 
                                       {!isIndividual && item.installments > 1 ? (
                                         <>
@@ -1899,6 +2036,8 @@ export function PaymentsTab({
                                 </div>
                               </div>
 
+                              {quickPriceStudentId === item.student.id &&
+                                renderQuickLessonPriceEditor(item)}
                               {isIndividual && renderIndividualLessonsList(item)}
                             </div>
                           );
@@ -2076,9 +2215,15 @@ export function PaymentsTab({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                          <span className="font-bold text-amber-800 bg-amber-50 border border-amber-200/80 rounded-lg px-2 py-0.5 text-[11px]">
-                            {formatCurrencyBRL(item.pricePerLesson)}/aula
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleStartQuickEditPrice(item)}
+                            aria-label={`Editar valor por aula de ${item.student.name}`}
+                            className="font-bold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-300/90 rounded-lg px-2 py-0.5 text-[11px] inline-flex items-center gap-1 cursor-pointer transition"
+                          >
+                            <span>{formatCurrencyBRL(item.pricePerLesson)}/aula</span>
+                            <Edit3 className="w-2.5 h-2.5 text-amber-700" />
+                          </button>
                           {!isIndividual && item.installments > 1 ? (
                             <>
                               <span className="font-bold text-indigo-800 bg-indigo-50 border border-indigo-200/80 rounded-lg px-2 py-0.5 text-[11px]">
@@ -2125,6 +2270,8 @@ export function PaymentsTab({
                       )}
                     </div>
 
+                    {quickPriceStudentId === item.student.id &&
+                      renderQuickLessonPriceEditor(item)}
                     {isIndividual && renderIndividualLessonsList(item)}
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-100">

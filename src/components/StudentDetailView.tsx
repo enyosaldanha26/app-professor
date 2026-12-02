@@ -15,6 +15,7 @@ import {
   Edit3,
   History,
   ListMusic,
+  Minus,
   Play,
   Plus,
   RotateCcw,
@@ -44,6 +45,7 @@ import {
   getSongLevelStyles,
   getStudentAge,
   getTodayLocalISO,
+  isLessonPresent,
 } from '../utils/date';
 import { CompleteSongModal } from './CompleteSongModal';
 import { StudentProfileModal } from './StudentProfileModal';
@@ -147,12 +149,12 @@ export function StudentDetailView({
   const pendingContentCount = useMemo(
     () =>
       student.history.filter(
-        (rec) => rec.attendance !== 'missed' && rec.contentPending,
+        (rec) => isLessonPresent(rec) && rec.contentPending,
       ).length,
     [student.history],
   );
   const givenLessonsCount = useMemo(
-    () => student.history.filter((rec) => rec.attendance !== 'missed').length,
+    () => student.history.filter((rec) => isLessonPresent(rec)).length,
     [student.history],
   );
   const missedLessonsCount = useMemo(
@@ -233,6 +235,35 @@ export function StudentDetailView({
       true,
     );
     onNotify(`Marcado que não fez aula em ${formatDateBR(targetDate)}.`);
+  };
+
+  const handleMarkNoClassLesson = () => {
+    const targetDate = lessonDate || getTodayLocalISO();
+    const existing = student.history.find((rec) => rec.date === targetDate);
+    const noClassRecord: LessonRecord = {
+      id: existing?.id || createId('lesson'),
+      date: targetDate,
+      attendance: 'no_class',
+      songIds: [],
+      notes: '',
+      nextLessonSongIds: [],
+      nextLessonToLearn: [],
+      nextLessonNotes: '',
+    };
+    const nextHistory = existing
+      ? student.history.map((rec) => (rec.id === existing.id ? noClassRecord : rec))
+      : [noClassRecord, ...student.history];
+    nextHistory.sort((a, b) => b.date.localeCompare(a.date));
+
+    onUpdateStudent(
+      {
+        ...student,
+        history: nextHistory,
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+    onNotify(`Marcado como sem aula em ${formatDateBR(targetDate)}.`);
   };
 
   const handleDeleteLessonRecord = (recordId: string) => {
@@ -649,7 +680,32 @@ export function StudentDetailView({
         </div>
 
         {existingRecordForDate ? (
-          existingRecordForDate.attendance === 'missed' ? (
+          existingRecordForDate.attendance === 'no_class' ? (
+            <div className="rounded-2xl bg-stone-100 border border-stone-300 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-xs font-bold text-stone-700">
+                  <Minus className="w-4 h-4 text-stone-500" />
+                  Sem aula em {formatDateBR(lessonDate)} (feriado / combinado)
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleRecordLesson(true)}
+                  className="min-h-[36px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold cursor-pointer"
+                >
+                  Marcar como feita
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteLessonRecord(existingRecordForDate.id)}
+                  className="min-h-[36px] rounded-xl bg-white border border-stone-200 hover:bg-stone-200/70 text-stone-700 px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                >
+                  Desfazer
+                </button>
+              </div>
+            </div>
+          ) : existingRecordForDate.attendance === 'missed' ? (
             <div className="rounded-2xl bg-rose-50/80 border border-rose-200 p-3 space-y-2.5">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-800">
@@ -722,7 +778,7 @@ export function StudentDetailView({
             <p className="text-[11px] text-stone-500">
               Ainda não registrada em <strong>{formatDateBR(lessonDate)}</strong> — só conta como aula dada ao validar abaixo.
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => handleRecordLesson(false)}
@@ -746,6 +802,14 @@ export function StudentDetailView({
               >
                 <Ban className="w-4 h-4 text-rose-600 shrink-0" />
                 <span>Não fez aula</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleMarkNoClassLesson}
+                className="min-h-[42px] rounded-2xl bg-stone-100 hover:bg-stone-200 border border-stone-300 text-stone-700 text-xs font-bold px-3.5 py-2 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Minus className="w-4 h-4 text-stone-500 shrink-0" />
+                <span>Sem aula</span>
               </button>
             </div>
           </div>
@@ -1666,7 +1730,12 @@ export function StudentDetailView({
                         <p className="text-xs font-extrabold text-amber-700">
                           {formatDateBR(record.date)}
                         </p>
-                        {record.attendance === 'missed' ? (
+                        {record.attendance === 'no_class' ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-stone-200 border border-stone-300 px-2 py-0.5 text-[10px] font-bold text-stone-700">
+                            <Minus className="w-2.5 h-2.5" />
+                            Sem aula
+                          </span>
+                        ) : record.attendance === 'missed' ? (
                           <span className="inline-flex items-center rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-800">
                             Não fez aula
                           </span>
@@ -1695,7 +1764,7 @@ export function StudentDetailView({
                       </div>
 
                       <div className="flex items-center gap-1.5">
-                        {record.attendance !== 'missed' && record.contentPending && (
+                        {isLessonPresent(record) && record.contentPending && (
                           <button
                             type="button"
                             onClick={() => {

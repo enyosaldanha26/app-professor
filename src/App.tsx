@@ -16,6 +16,7 @@ import {
   calculateDiscountedAmount,
   computePlanPricing,
   createId,
+  formatDateBR,
   getTodayLocalISO,
 } from './utils/date';
 import { getSampleData } from './utils/sampleData';
@@ -468,6 +469,20 @@ export function App() {
     notify('Senha do Pagamento redefinida. Crie uma nova ao abrir Pagamento.');
   };
 
+  const handleToggleNoClassDate = (dateISO: string) => {
+    const current = appData.noClassDates || [];
+    const exists = current.includes(dateISO);
+    const nextDates = exists
+      ? current.filter((d) => d !== dateISO)
+      : [...current, dateISO].sort();
+    persistData({ ...appData, noClassDates: nextDates }, true);
+    notify(
+      exists
+        ? `Marcação de dia sem aula removida (${formatDateBR(dateISO)}).`
+        : `Dia ${formatDateBR(dateISO)} marcado como sem aula.`,
+    );
+  };
+
   const handleDeleteStudent = (studentId: string) => {
     const target = appData.students.find((s) => s.id === studentId);
     const updatedStudents = appData.students.filter((s) => s.id !== studentId);
@@ -588,6 +603,7 @@ export function App() {
       customRhythms: appData.customRhythms,
       paymentDefaults: appData.paymentDefaults,
       paymentPin: appData.paymentPin,
+      noClassDates: appData.noClassDates || [],
       updatedAt: new Date().toISOString(),
     };
     persistData(merged, true);
@@ -843,6 +859,8 @@ export function App() {
           ) : activeTab === 'calendario' ? (
             <CalendarTab
               students={appData.students}
+              noClassDates={appData.noClassDates || []}
+              onToggleNoClassDate={handleToggleNoClassDate}
               onSelectStudent={(id) => {
                 setSelectedStudentId(id);
                 setActiveTab('alunos');

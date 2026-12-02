@@ -91,7 +91,7 @@ export interface StudentSongProgress {
   guitarRole?: GuitarRole;
 }
 
-export type LessonAttendance = 'present' | 'missed';
+export type LessonAttendance = 'present' | 'missed' | 'no_class';
 
 export interface LessonRecord {
   id: string;
@@ -144,6 +144,7 @@ export interface AppData {
   customRhythms: string[];
   paymentDefaults: PaymentDefaults;
   paymentPin?: string;
+  noClassDates?: string[];
   updatedAt: string;
 }
 

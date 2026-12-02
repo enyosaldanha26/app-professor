@@ -37,6 +37,18 @@ interface StudentBillingModalProps {
   ) => void;
 }
 
+type EditedPricingField = 'total' | 'installment' | 'unit';
+
+function parseNumInput(text: string): number {
+  const n = Number(text.replace(',', '.'));
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+function formatEditableNumber(value: number): string {
+  const rounded = Math.round((Number.isFinite(value) ? Math.max(0, value) : 0) * 100) / 100;
+  return String(rounded);
+}
+
 export function StudentBillingModal({
   isOpen,
   student,
@@ -49,6 +61,9 @@ export function StudentBillingModal({
   const [plan, setPlan] = useState<PaymentPlan>('Pacote Semestral');
   const [durationMinutes, setDurationMinutes] = useState<number>(40);
   const [packageTotalText, setPackageTotalText] = useState<string>('1400');
+  const [installmentText, setInstallmentText] = useState<string>('233.33');
+  const [unitPriceText, setUnitPriceText] = useState<string>('70');
+  const [lastEditedField, setLastEditedField] = useState<EditedPricingField>('total');
   const [packageLessonsText, setPackageLessonsText] = useState<string>('20');
   const [paymentCondition, setPaymentCondition] = useState<PaymentCondition>('6x');
   const [remainingMonthsText, setRemainingMonthsText] = useState<string>('4');
@@ -76,6 +91,14 @@ export function StudentBillingModal({
       currentCondition === 'Meses restantes'
         ? student.billing?.installments || 4
         : 4;
+    const currentInstallments =
+      currentPlan === 'Pacote Semestral'
+        ? currentCondition === 'À vista'
+          ? 1
+          : currentCondition === 'Meses restantes'
+            ? currentRemaining
+            : 6
+        : 1;
 
     const computed = computePlanPricing(
       dur,
@@ -106,9 +129,15 @@ export function StudentBillingModal({
         )
       : undefined;
 
+    const effectiveInitLessons = currentPlan === 'Aula Individual' ? 1 : currentLessons;
     setPlan(currentPlan);
     setDurationMinutes(dur);
-    setPackageTotalText(String(initialPackageTotal));
+    setPackageTotalText(formatEditableNumber(initialPackageTotal));
+    setInstallmentText(formatEditableNumber(initialPackageTotal / currentInstallments));
+    setUnitPriceText(
+      formatEditableNumber(calculatePricePerLesson(initialPackageTotal, effectiveInitLessons)),
+    );
+    setLastEditedField('total');
     setPackageLessonsText(String(currentLessons));
     setPaymentCondition(currentCondition);
     setRemainingMonthsText(String(currentRemaining));
@@ -127,13 +156,10 @@ export function StudentBillingModal({
     plan === 'Aula Individual'
       ? 1
       : Math.max(1, Math.min(100, Math.round(Number(packageLessonsText) || 1)));
-  const packageTotalNum = Math.max(
-    0,
-    Number(packageTotalText.replace(',', '.')) || 0,
-  );
+  const packageTotalNum = Math.round(parseNumInput(packageTotalText) * 100) / 100;
   const discountNum = Math.max(
     0,
-    Math.min(100, Number(discountText.replace(',', '.')) || 0),
+    Math.min(100, parseNumInput(discountText)),
   );
   const parsedRemaining = Math.max(
     1,
@@ -156,6 +182,97 @@ export function StudentBillingModal({
   const finalInstallmentAmount =
     Math.round((finalPackageTotal / effectiveInstallments) * 100) / 100;
 
+  const syncAllFromTotal = (
+    rawTotal: number,
+    lessons: number,
+    inst: number,
+    preserveField: EditedPricingField,
+  ) => {
+    const cleanTotal = Math.round(Math.max(0, rawTotal) * 100) / 100;
+    if (preserveField !== 'total') {
+      setPackageTotalText(formatEditableNumber(cleanTotal));
+    }
+    if (preserveField !== 'installment') {
+      setInstallmentText(formatEditableNumber(cleanTotal / Math.max(1, inst)));
+    }
+    if (preserveField !== 'unit') {
+      setUnitPriceText(
+        formatEditableNumber(calculatePricePerLesson(cleanTotal, Math.max(1, lessons))),
+      );
+    }
+  };
+
+  const handlePackageTotalChange = (val: string) => {
+    setPackageTotalText(val);
+    setLastEditedField('total');
+    syncAllFromTotal(
+      parseNumInput(val),
+      effectiveLessons,
+      effectiveInstallments,
+      'total',
+    );
+  };
+
+  const handleInstallmentChange = (val: string) => {
+    setInstallmentText(val);
+    setLastEditedField('installment');
+    const nextInstVal = parseNumInput(val);
+    const computedTotal =
+      Math.round(nextInstVal * effectiveInstallments * 100) / 100;
+    syncAllFromTotal(
+      computedTotal,
+      effectiveLessons,
+      effectiveInstallments,
+      'installment',
+    );
+  };
+
+  const handleUnitPriceChange = (val: string) => {
+    setUnitPriceText(val);
+    setLastEditedField('unit');
+    const nextUnit = parseNumInput(val);
+    const computedTotal = Math.round(nextUnit * effectiveLessons * 100) / 100;
+    syncAllFromTotal(
+      computedTotal,
+      effectiveLessons,
+      effectiveInstallments,
+      'unit',
+    );
+  };
+
+  const handleLessonsChange = (val: string) => {
+    setPackageLessonsText(val);
+    const nextLessons =
+      plan === 'Aula Individual'
+        ? 1
+        : Math.max(1, Math.min(100, Math.round(Number(val) || 1)));
+    if (lastEditedField === 'unit') {
+      const currentUnit = parseNumInput(unitPriceText);
+      const nextTotal = Math.round(currentUnit * nextLessons * 100) / 100;
+      setPackageTotalText(formatEditableNumber(nextTotal));
+      setInstallmentText(formatEditableNumber(nextTotal / effectiveInstallments));
+    } else {
+      setUnitPriceText(
+        formatEditableNumber(calculatePricePerLesson(packageTotalNum, nextLessons)),
+      );
+    }
+  };
+
+  const handleConditionChange = (cond: PaymentCondition) => {
+    setPaymentCondition(cond);
+    const nextInst =
+      cond === 'À vista' ? 1 : cond === 'Meses restantes' ? parsedRemaining : 6;
+    setInstallmentText(formatEditableNumber(packageTotalNum / nextInst));
+  };
+
+  const handleRemainingMonthsChange = (val: string) => {
+    setRemainingMonthsText(val);
+    if (paymentCondition === 'Meses restantes') {
+      const nextRem = Math.max(1, Math.min(12, Math.round(Number(val) || 4)));
+      setInstallmentText(formatEditableNumber(packageTotalNum / nextRem));
+    }
+  };
+
   const applyDefaults = (
     nextDur: number,
     nextPlan: PaymentPlan,
@@ -170,16 +287,28 @@ export function StudentBillingModal({
           : nextPlan === 'Pacote Mensal'
             ? 4
             : 1;
+    const condToUse = nextCond ?? paymentCondition;
     const p = computePlanPricing(
       nextDur,
       nextPlan,
       paymentDefaults,
       lessonsToUse,
-      nextCond ?? paymentCondition,
+      condToUse,
       parsedRemaining,
     );
-    setPackageTotalText(String(p.packageTotalAmount));
+    const nextInst = nextPlan === 'Pacote Semestral' ? p.installments : 1;
     setPackageLessonsText(String(p.lessons));
+    setPackageTotalText(formatEditableNumber(p.packageTotalAmount));
+    setInstallmentText(formatEditableNumber(p.packageTotalAmount / nextInst));
+    setUnitPriceText(
+      formatEditableNumber(
+        calculatePricePerLesson(
+          p.packageTotalAmount,
+          nextPlan === 'Aula Individual' ? 1 : p.lessons,
+        ),
+      ),
+    );
+    setLastEditedField('total');
   };
 
   const handlePlanChange = (selected: PaymentPlan) => {
@@ -315,48 +444,28 @@ export function StudentBillingModal({
             </div>
           </div>
 
-          {/* Valor total do pacote + Número de aulas */}
+          {/* Aulas no pacote + Parcela + Total + Valor/aula (autocompletar) */}
           <div className="rounded-2xl border border-stone-200 bg-stone-50/80 p-3.5 space-y-3">
-            <div
-              className={`grid gap-3 ${
-                plan === 'Aula Individual' ? 'grid-cols-1' : 'grid-cols-2'
-              }`}
-            >
+            {plan !== 'Aula Individual' && (
               <div>
                 <label className="block text-xs font-semibold text-stone-700 mb-1">
-                  {plan === 'Aula Individual'
-                    ? 'Valor da aula (R$)'
-                    : 'Valor total do pacote (R$)'}
+                  {plan === 'Pacote Semestral'
+                    ? 'Aulas no pacote (ex.: 20 aulas/semestre)'
+                    : 'Número de aulas no pacote'}
                 </label>
                 <input
                   type="number"
-                  min={0}
-                  step="0.01"
-                  value={packageTotalText}
-                  onChange={(e) => setPackageTotalText(e.target.value)}
+                  min={1}
+                  max={100}
+                  value={packageLessonsText}
+                  onChange={(e) => handleLessonsChange(e.target.value)}
                   className="w-full min-h-[44px] rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-base sm:text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
                 />
               </div>
-
-              {plan !== 'Aula Individual' && (
-                <div>
-                  <label className="block text-xs font-semibold text-stone-700 mb-1">
-                    Número de aulas
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={100}
-                    value={packageLessonsText}
-                    onChange={(e) => setPackageLessonsText(e.target.value)}
-                    className="w-full min-h-[44px] rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-base sm:text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
-                  />
-                </div>
-              )}
-            </div>
+            )}
 
             {plan === 'Pacote Semestral' && (
-              <div className="space-y-2.5 pt-1 border-t border-stone-200/70">
+              <div className="space-y-2.5">
                 <div>
                   <label className="block text-xs font-semibold text-stone-700 mb-1.5">
                     Forma de pagamento
@@ -369,7 +478,7 @@ export function StudentBillingModal({
                           key={cond}
                           type="button"
                           aria-pressed={selected}
-                          onClick={() => setPaymentCondition(cond)}
+                          onClick={() => handleConditionChange(cond)}
                           className={`min-h-[38px] px-2 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
                             selected
                               ? 'bg-stone-900 text-white border-stone-900'
@@ -397,14 +506,16 @@ export function StudentBillingModal({
                         min={1}
                         max={12}
                         value={remainingMonthsText}
-                        onChange={(e) => setRemainingMonthsText(e.target.value)}
+                        onChange={(e) => handleRemainingMonthsChange(e.target.value)}
                         className="w-full min-h-[42px] rounded-2xl border border-stone-200 bg-white px-3 py-2 text-base sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
                       />
                       <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-stone-500">
                         <span>Semestre atual ({currentSem.shortLabel})</span>
                         <button
                           type="button"
-                          onClick={() => setRemainingMonthsText(String(suggestedRemaining))}
+                          onClick={() =>
+                            handleRemainingMonthsChange(String(suggestedRemaining))
+                          }
                           className="font-bold text-amber-700 hover:text-amber-800 underline cursor-pointer"
                         >
                           Usar {suggestedRemaining}{' '}
@@ -414,6 +525,78 @@ export function StudentBillingModal({
                     </div>
                   );
                 })()}
+              </div>
+            )}
+
+            {plan === 'Aula Individual' ? (
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  Valor por aula (R$)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={unitPriceText}
+                  onChange={(e) => handleUnitPriceChange(e.target.value)}
+                  className="w-full min-h-[44px] rounded-2xl border border-stone-200 bg-white px-3.5 py-2 text-base sm:text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+            ) : (
+              <div className="space-y-2.5 pt-2 border-t border-stone-200/70">
+                <p className="text-[11px] font-medium text-stone-500">
+                  Preencha a parcela, o pacote ou o valor por aula — os outros se completam sozinhos:
+                </p>
+
+                <div
+                  className={`grid gap-2.5 ${
+                    effectiveInstallments > 1 ? 'grid-cols-2' : 'grid-cols-1'
+                  }`}
+                >
+                  {effectiveInstallments > 1 && (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                        Valor da parcela ({effectiveInstallments}x) (R$)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={installmentText}
+                        onChange={(e) => handleInstallmentChange(e.target.value)}
+                        className="w-full min-h-[44px] rounded-2xl border border-indigo-200 bg-white px-3 py-2 text-base sm:text-sm font-bold text-indigo-950 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                      Valor total do pacote (R$)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={packageTotalText}
+                      onChange={(e) => handlePackageTotalChange(e.target.value)}
+                      className="w-full min-h-[44px] rounded-2xl border border-stone-200 bg-white px-3 py-2 text-base sm:text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                    Valor por aula ({effectiveLessons} aulas) (R$)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={unitPriceText}
+                    onChange={(e) => handleUnitPriceChange(e.target.value)}
+                    className="w-full min-h-[44px] rounded-2xl border border-amber-200 bg-white px-3.5 py-2 text-base sm:text-sm font-bold text-amber-950 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
               </div>
             )}
           </div>
