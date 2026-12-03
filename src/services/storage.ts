@@ -220,7 +220,15 @@ function normalizeHistoryRecord(raw: Partial<LessonRecord>): LessonRecord {
   if (raw.contentPending === true) {
     entry.contentPending = true;
   }
-  if (raw.makeupEligibility === 'eligible' || raw.makeupEligibility === 'ineligible') {
+  if (raw.canceledBy === 'teacher' || raw.canceledBy === 'student') {
+    entry.canceledBy = raw.canceledBy;
+  }
+  if (entry.canceledBy === 'teacher') {
+    entry.makeupEligibility = 'eligible';
+  } else if (
+    raw.makeupEligibility === 'eligible' ||
+    raw.makeupEligibility === 'ineligible'
+  ) {
     entry.makeupEligibility = raw.makeupEligibility;
   }
   if (

@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import type {
   GuitarRole,
+  LessonCanceledBy,
   LessonRecord,
   MakeupEligibility,
   MakeupReason,
@@ -425,6 +426,44 @@ export function StudentDetailView({
     onNotify(`Marcado como sem aula em ${formatDateBR(targetDate)}.`);
   };
 
+  const handleSetCanceledBy = (
+    record: LessonRecord,
+    canceledBy: LessonCanceledBy,
+  ) => {
+    const nextHistory = student.history.map((rec) => {
+      if (rec.id !== record.id) return rec;
+      const updated: LessonRecord = {
+        ...rec,
+        canceledBy,
+      };
+      if (canceledBy === 'teacher') {
+        updated.makeupEligibility = 'eligible';
+        delete updated.makeupReason;
+      } else if (rec.canceledBy === 'teacher') {
+        delete updated.makeupEligibility;
+        delete updated.makeupReason;
+        delete updated.makeupCompletedDate;
+      }
+      return updated;
+    });
+    if (canceledBy === 'student' && record.canceledBy === 'teacher') {
+      setIsSchedulingMakeup(false);
+    }
+    onUpdateStudent(
+      {
+        ...student,
+        history: nextHistory,
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+    onNotify(
+      canceledBy === 'teacher'
+        ? 'Desmarcada pelo professor — aula com reposição garantida.'
+        : 'Desmarcada pelo aluno — escolha se terá reposição.',
+    );
+  };
+
   const handleSetMissedEligibility = (
     record: LessonRecord,
     eligibility: MakeupEligibility,
@@ -433,6 +472,7 @@ export function StudentDetailView({
       if (rec.id !== record.id) return rec;
       const updated: LessonRecord = {
         ...rec,
+        canceledBy: rec.canceledBy || 'student',
         makeupEligibility: eligibility,
       };
       if (eligibility === 'ineligible') {
@@ -464,6 +504,7 @@ export function StudentDetailView({
       if (rec.id !== record.id) return rec;
       const updated: LessonRecord = {
         ...rec,
+        canceledBy: rec.canceledBy || 'student',
         makeupEligibility: 'eligible',
       };
       if (rec.makeupReason === reason) {
@@ -1060,100 +1101,178 @@ export function StudentDetailView({
                   Não fez aula em {formatDateBR(lessonDate)}
                 </span>
                 {existingRecordForDate.makeupCompletedDate && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 border border-emerald-200 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
-                    <Check className="w-3 h-3" strokeWidth={2.8} />
-                    Reposta em {formatDateBR(existingRecordForDate.makeupCompletedDate)}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 border border-emerald-200 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                      <Check className="w-3 h-3" strokeWidth={2.8} />
+                      Reposta em {formatDateBR(existingRecordForDate.makeupCompletedDate)}
+                    </span>
+                    {existingRecordForDate.canceledBy && (
+                      <span className="inline-flex items-center rounded-full bg-stone-200 px-2 py-0.5 text-[10px] font-bold text-stone-700">
+                        {existingRecordForDate.canceledBy === 'teacher'
+                          ? 'Professor'
+                          : 'Aluno'}
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
 
-              {!existingRecordForDate.makeupCompletedDate && (
-                <div className="rounded-xl bg-white/85 border border-rose-200/80 p-2.5 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <span className="text-[11px] font-bold text-stone-700">
-                      Reposição (regra 24h / doença):
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        aria-pressed={existingRecordForDate.makeupEligibility === 'eligible'}
-                        onClick={() =>
-                          handleSetMissedEligibility(
-                            existingRecordForDate,
-                            'eligible',
-                          )
-                        }
-                        className={`min-h-[28px] rounded-xl px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer ${
-                          existingRecordForDate.makeupEligibility === 'eligible'
-                            ? 'bg-sky-600 text-white border-sky-600'
-                            : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-sky-50'
-                        }`}
-                      >
-                        Com reposição
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={existingRecordForDate.makeupEligibility === 'ineligible'}
-                        onClick={() =>
-                          handleSetMissedEligibility(
-                            existingRecordForDate,
-                            'ineligible',
-                          )
-                        }
-                        className={`min-h-[28px] rounded-xl px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer ${
-                          existingRecordForDate.makeupEligibility === 'ineligible'
-                            ? 'bg-rose-600 text-white border-rose-600'
-                            : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-rose-50'
-                        }`}
-                      >
-                        Sem reposição
-                      </button>
+              {!existingRecordForDate.makeupCompletedDate && (() => {
+                const canceledBy = existingRecordForDate.canceledBy;
+                const eligibility = existingRecordForDate.makeupEligibility;
+                return (
+                  <div className="rounded-xl bg-white/85 border border-rose-200/80 p-2.5 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="text-[11px] font-bold text-stone-700">
+                        Desmarcada por:
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-pressed={canceledBy === 'teacher'}
+                          onClick={() =>
+                            handleSetCanceledBy(existingRecordForDate, 'teacher')
+                          }
+                          className={`min-h-[28px] rounded-xl px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer ${
+                            canceledBy === 'teacher'
+                              ? 'bg-amber-600 text-white border-amber-600'
+                              : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-amber-50'
+                          }`}
+                        >
+                          Professor
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={canceledBy === 'student'}
+                          onClick={() =>
+                            handleSetCanceledBy(existingRecordForDate, 'student')
+                          }
+                          className={`min-h-[28px] rounded-xl px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer ${
+                            canceledBy === 'student'
+                              ? 'bg-stone-900 text-white border-stone-900'
+                              : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
+                          }`}
+                        >
+                          Aluno
+                        </button>
+                      </div>
                     </div>
-                  </div>
 
-                  {existingRecordForDate.makeupEligibility === 'eligible' && (
-                    <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-stone-100">
-                      <div className="flex items-center gap-1">
-                        {MAKEUP_REASONS.map((reason) => {
-                          const active = existingRecordForDate.makeupReason === reason;
-                          return (
+                    {canceledBy === 'teacher' && (
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-stone-100">
+                        <span className="inline-flex items-center rounded-full bg-sky-100 border border-sky-200 px-2 py-0.5 text-[10px] font-bold text-sky-900">
+                          Com reposição (professor)
+                        </span>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsSchedulingMakeup((prev) => !prev);
+                            setMakeupDateInput(getTodayLocalISO());
+                          }}
+                          className="min-h-[28px] rounded-xl bg-sky-600 hover:bg-sky-700 text-white px-2.5 py-1 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>
+                            {isSchedulingMakeup ? 'Fechar' : 'Marcar reposição'}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+
+                    {(canceledBy === 'student' ||
+                      (!canceledBy && Boolean(eligibility))) && (
+                      <div className="space-y-2 pt-1.5 border-t border-stone-100">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="text-[11px] font-bold text-stone-700">
+                            Reposição (regra 24h / doença):
+                          </span>
+                          <div className="flex items-center gap-1.5">
                             <button
-                              key={reason}
                               type="button"
-                              aria-pressed={active}
+                              aria-pressed={eligibility === 'eligible'}
                               onClick={() =>
-                                handleSetMissedReason(existingRecordForDate, reason)
+                                handleSetMissedEligibility(
+                                  existingRecordForDate,
+                                  'eligible',
+                                )
                               }
-                              className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
-                                active
-                                  ? 'bg-sky-100 text-sky-900 border-sky-300'
-                                  : 'bg-white text-stone-600 border-stone-200'
+                              className={`min-h-[28px] rounded-xl px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer ${
+                                eligibility === 'eligible'
+                                  ? 'bg-sky-600 text-white border-sky-600'
+                                  : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-sky-50'
                               }`}
                             >
-                              {reason}
+                              Com reposição
                             </button>
-                          );
-                        })}
+                            <button
+                              type="button"
+                              aria-pressed={eligibility === 'ineligible'}
+                              onClick={() =>
+                                handleSetMissedEligibility(
+                                  existingRecordForDate,
+                                  'ineligible',
+                                )
+                              }
+                              className={`min-h-[28px] rounded-xl px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer ${
+                                eligibility === 'ineligible'
+                                  ? 'bg-rose-600 text-white border-rose-600'
+                                  : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-rose-50'
+                              }`}
+                            >
+                              Sem reposição
+                            </button>
+                          </div>
+                        </div>
+
+                        {eligibility === 'eligible' && (
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <div className="flex items-center gap-1">
+                              {MAKEUP_REASONS.map((reason) => {
+                                const active =
+                                  existingRecordForDate.makeupReason === reason;
+                                return (
+                                  <button
+                                    key={reason}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() =>
+                                      handleSetMissedReason(
+                                        existingRecordForDate,
+                                        reason,
+                                      )
+                                    }
+                                    className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                                      active
+                                        ? 'bg-sky-100 text-sky-900 border-sky-300'
+                                        : 'bg-white text-stone-600 border-stone-200'
+                                    }`}
+                                  >
+                                    {reason}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsSchedulingMakeup((prev) => !prev);
+                                setMakeupDateInput(getTodayLocalISO());
+                              }}
+                              className="min-h-[28px] rounded-xl bg-sky-600 hover:bg-sky-700 text-white px-2.5 py-1 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>
+                                {isSchedulingMakeup ? 'Fechar' : 'Marcar reposição'}
+                              </span>
+                            </button>
+                          </div>
+                        )}
                       </div>
+                    )}
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsSchedulingMakeup((prev) => !prev);
-                          setMakeupDateInput(getTodayLocalISO());
-                        }}
-                        className="min-h-[28px] rounded-xl bg-sky-600 hover:bg-sky-700 text-white px-2.5 py-1 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <RotateCcw className="w-3 h-3" />
-                        <span>
-                          {isSchedulingMakeup ? 'Fechar' : 'Marcar reposição'}
-                        </span>
-                      </button>
-                    </div>
-                  )}
-
-                  {existingRecordForDate.makeupEligibility === 'eligible' &&
-                    isSchedulingMakeup && (
+                    {eligibility === 'eligible' && isSchedulingMakeup && (
                       <div className="flex items-center gap-2 pt-1">
                         <input
                           type="date"
@@ -1175,8 +1294,9 @@ export function StudentDetailView({
                         </button>
                       </div>
                     )}
-                </div>
-              )}
+                  </div>
+                );
+              })()}
 
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -2369,8 +2489,18 @@ export function StudentDetailView({
                           </span>
                         ) : record.attendance === 'missed' ? (
                           <>
-                            <span className="inline-flex items-center rounded-full bg-rose-100 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-800">
-                              Não fez aula
+                            <span
+                              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                                record.canceledBy === 'teacher'
+                                  ? 'bg-amber-100 border-amber-200 text-amber-900'
+                                  : 'bg-rose-100 border-rose-200 text-rose-800'
+                              }`}
+                            >
+                              {record.canceledBy === 'teacher'
+                                ? 'Desmarcada (Professor)'
+                                : record.canceledBy === 'student'
+                                  ? 'Desmarcada (Aluno)'
+                                  : 'Não fez aula'}
                             </span>
                             {record.makeupCompletedDate ? (
                               <span className="inline-flex items-center rounded-full bg-emerald-100 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">

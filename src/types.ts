@@ -101,6 +101,8 @@ export interface StudentSongProgress {
 
 export type LessonAttendance = 'present' | 'missed' | 'no_class';
 
+export type LessonCanceledBy = 'teacher' | 'student';
+
 export type MakeupEligibility = 'eligible' | 'ineligible';
 
 export type MakeupReason = 'Aviso 24h' | 'Doença' | 'Outro';
@@ -109,6 +111,7 @@ export interface LessonRecord {
   id: string;
   date: string; // YYYY-MM-DD (horário local)
   attendance?: LessonAttendance;
+  canceledBy?: LessonCanceledBy;
   songIds: string[];
   notes: string;
   nextLessonSongIds: string[];

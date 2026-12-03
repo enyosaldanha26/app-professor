@@ -690,6 +690,7 @@ export function PaymentsTab({
       if (rec.attendance) {
         updated.attendance = rec.attendance;
       }
+      if (rec.canceledBy) updated.canceledBy = rec.canceledBy;
       if (rec.contentPending) {
         updated.contentPending = true;
       }
@@ -907,6 +908,7 @@ export function PaymentsTab({
             paymentStatus: targetStatus,
           };
           if (rec.attendance) baseRec.attendance = rec.attendance;
+          if (rec.canceledBy) baseRec.canceledBy = rec.canceledBy;
           if (rec.contentPending) baseRec.contentPending = true;
           if (rec.makeupEligibility) baseRec.makeupEligibility = rec.makeupEligibility;
           if (rec.makeupReason) baseRec.makeupReason = rec.makeupReason;

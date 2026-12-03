@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type {
   DayOfWeek,
+  LessonCanceledBy,
   LessonRecord,
   MakeupEligibility,
   MakeupReason,
@@ -552,6 +553,51 @@ export function CalendarTab({
     );
   };
 
+  const handleSetCanceledBy = (
+    student: Student,
+    record: LessonRecord,
+    canceledBy: LessonCanceledBy,
+  ) => {
+    const nextHistory = (student.history || []).map((r) => {
+      if (r.id !== record.id) return r;
+      const updated: LessonRecord = {
+        ...r,
+        canceledBy,
+      };
+      if (canceledBy === 'teacher') {
+        updated.makeupEligibility = 'eligible';
+        delete updated.makeupReason;
+      } else if (r.canceledBy === 'teacher') {
+        delete updated.makeupEligibility;
+        delete updated.makeupReason;
+        delete updated.makeupCompletedDate;
+      }
+      return updated;
+    });
+
+    if (
+      canceledBy === 'student' &&
+      record.canceledBy === 'teacher' &&
+      schedulingMakeupKey?.endsWith(`_${record.id}`)
+    ) {
+      setSchedulingMakeupKey(null);
+    }
+
+    onUpdateStudent(
+      {
+        ...student,
+        history: nextHistory,
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+    onNotify(
+      canceledBy === 'teacher'
+        ? `Desmarcada pelo professor — reposição garantida para ${student.name}.`
+        : `Desmarcada pelo aluno (${student.name}) — defina se terá reposição.`,
+    );
+  };
+
   const handleSetMakeupEligibility = (
     student: Student,
     record: LessonRecord,
@@ -561,6 +607,7 @@ export function CalendarTab({
       if (r.id !== record.id) return r;
       const updated: LessonRecord = {
         ...r,
+        canceledBy: r.canceledBy || 'student',
         makeupEligibility: eligibility,
       };
       if (eligibility === 'ineligible') {
@@ -597,6 +644,7 @@ export function CalendarTab({
       if (r.id !== record.id) return r;
       const updated: LessonRecord = {
         ...r,
+        canceledBy: r.canceledBy || 'student',
         makeupEligibility: 'eligible',
       };
       if (r.makeupReason === reason) {
@@ -927,8 +975,13 @@ export function CalendarTab({
                             {student.name}
                           </button>
                           <p className="text-[11px] text-sky-800">
-                            Faltou em {formatDateBR(record.date)}
-                            {record.makeupReason ? ` • ${record.makeupReason}` : ''}
+                            {record.canceledBy === 'teacher'
+                              ? `Desmarcada pelo professor em ${formatDateBR(record.date)}`
+                              : `Desmarcada pelo aluno em ${formatDateBR(record.date)}${
+                                  record.makeupReason
+                                    ? ` • ${record.makeupReason}`
+                                    : ''
+                                }`}
                           </p>
                         </div>
 
@@ -1183,15 +1236,23 @@ export function CalendarTab({
                       {isMissed && record && (() => {
                         const rowScheduleKey = `day_${student.id}_${record.id}`;
                         const isScheduling = schedulingMakeupKey === rowScheduleKey;
+                        const canceledBy = record.canceledBy;
                         const eligibility = record.makeupEligibility;
                         return (
                           <div className="rounded-2xl bg-stone-50 border border-stone-200/80 p-2.5 space-y-2">
                             {record.makeupCompletedDate ? (
                               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 border border-emerald-200 px-2.5 py-0.5 font-bold text-emerald-800">
-                                  <Check className="w-3 h-3" strokeWidth={2.8} />
-                                  Reposta em {formatDateBR(record.makeupCompletedDate)}
-                                </span>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 border border-emerald-200 px-2.5 py-0.5 font-bold text-emerald-800">
+                                    <Check className="w-3 h-3" strokeWidth={2.8} />
+                                    Reposta em {formatDateBR(record.makeupCompletedDate)}
+                                  </span>
+                                  {canceledBy && (
+                                    <span className="inline-flex items-center rounded-full bg-stone-200 px-2 py-0.5 text-[10px] font-bold text-stone-700">
+                                      {canceledBy === 'teacher' ? 'Professor' : 'Aluno'}
+                                    </span>
+                                  )}
+                                </div>
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -1209,76 +1270,53 @@ export function CalendarTab({
                               <>
                                 <div className="flex flex-wrap items-center justify-between gap-1.5">
                                   <span className="text-[11px] font-bold text-stone-600">
-                                    Reposição (regra 24h / doença):
+                                    Desmarcada por:
                                   </span>
                                   <div className="flex items-center gap-1.5">
                                     <button
                                       type="button"
-                                      aria-pressed={eligibility === 'eligible'}
+                                      aria-pressed={canceledBy === 'teacher'}
                                       onClick={() =>
-                                        handleSetMakeupEligibility(
+                                        handleSetCanceledBy(
                                           student,
                                           record,
-                                          'eligible',
+                                          'teacher',
                                         )
                                       }
                                       className={`min-h-[28px] rounded-xl px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer ${
-                                        eligibility === 'eligible'
-                                          ? 'bg-sky-600 text-white border-sky-600'
-                                          : 'bg-white text-stone-700 border-stone-200 hover:bg-sky-50'
+                                        canceledBy === 'teacher'
+                                          ? 'bg-amber-600 text-white border-amber-600'
+                                          : 'bg-white text-stone-700 border-stone-200 hover:bg-amber-50'
                                       }`}
                                     >
-                                      Com reposição
+                                      Professor
                                     </button>
                                     <button
                                       type="button"
-                                      aria-pressed={eligibility === 'ineligible'}
+                                      aria-pressed={canceledBy === 'student'}
                                       onClick={() =>
-                                        handleSetMakeupEligibility(
+                                        handleSetCanceledBy(
                                           student,
                                           record,
-                                          'ineligible',
+                                          'student',
                                         )
                                       }
                                       className={`min-h-[28px] rounded-xl px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer ${
-                                        eligibility === 'ineligible'
-                                          ? 'bg-rose-600 text-white border-rose-600'
-                                          : 'bg-white text-stone-700 border-stone-200 hover:bg-rose-50'
+                                        canceledBy === 'student'
+                                          ? 'bg-stone-900 text-white border-stone-900'
+                                          : 'bg-white text-stone-700 border-stone-200 hover:bg-stone-100'
                                       }`}
                                     >
-                                      Sem reposição
+                                      Aluno
                                     </button>
                                   </div>
                                 </div>
 
-                                {eligibility === 'eligible' && (
-                                  <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-stone-200/70">
-                                    <div className="flex items-center gap-1">
-                                      {MAKEUP_REASONS.map((reason) => {
-                                        const active = record.makeupReason === reason;
-                                        return (
-                                          <button
-                                            key={reason}
-                                            type="button"
-                                            aria-pressed={active}
-                                            onClick={() =>
-                                              handleSetMakeupReason(
-                                                student,
-                                                record,
-                                                reason,
-                                              )
-                                            }
-                                            className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
-                                              active
-                                                ? 'bg-sky-100 text-sky-900 border-sky-300'
-                                                : 'bg-white text-stone-600 border-stone-200'
-                                            }`}
-                                          >
-                                            {reason}
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
+                                {canceledBy === 'teacher' && (
+                                  <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-stone-200/70">
+                                    <span className="inline-flex items-center rounded-full bg-sky-100 border border-sky-200 px-2 py-0.5 text-[10px] font-bold text-sky-900">
+                                      Com reposição (professor)
+                                    </span>
 
                                     <button
                                       type="button"
@@ -1297,6 +1335,104 @@ export function CalendarTab({
                                         {isScheduling ? 'Fechar' : 'Marcar reposição'}
                                       </span>
                                     </button>
+                                  </div>
+                                )}
+
+                                {(canceledBy === 'student' ||
+                                  (!canceledBy && Boolean(eligibility))) && (
+                                  <div className="space-y-2 pt-1.5 border-t border-stone-200/70">
+                                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                      <span className="text-[11px] font-bold text-stone-600">
+                                        Reposição (regra 24h / doença):
+                                      </span>
+                                      <div className="flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          aria-pressed={eligibility === 'eligible'}
+                                          onClick={() =>
+                                            handleSetMakeupEligibility(
+                                              student,
+                                              record,
+                                              'eligible',
+                                            )
+                                          }
+                                          className={`min-h-[28px] rounded-xl px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer ${
+                                            eligibility === 'eligible'
+                                              ? 'bg-sky-600 text-white border-sky-600'
+                                              : 'bg-white text-stone-700 border-stone-200 hover:bg-sky-50'
+                                          }`}
+                                        >
+                                          Com reposição
+                                        </button>
+                                        <button
+                                          type="button"
+                                          aria-pressed={eligibility === 'ineligible'}
+                                          onClick={() =>
+                                            handleSetMakeupEligibility(
+                                              student,
+                                              record,
+                                              'ineligible',
+                                            )
+                                          }
+                                          className={`min-h-[28px] rounded-xl px-2.5 py-1 text-[11px] font-bold border transition cursor-pointer ${
+                                            eligibility === 'ineligible'
+                                              ? 'bg-rose-600 text-white border-rose-600'
+                                              : 'bg-white text-stone-700 border-stone-200 hover:bg-rose-50'
+                                          }`}
+                                        >
+                                          Sem reposição
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    {eligibility === 'eligible' && (
+                                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                        <div className="flex items-center gap-1">
+                                          {MAKEUP_REASONS.map((reason) => {
+                                            const active = record.makeupReason === reason;
+                                            return (
+                                              <button
+                                                key={reason}
+                                                type="button"
+                                                aria-pressed={active}
+                                                onClick={() =>
+                                                  handleSetMakeupReason(
+                                                    student,
+                                                    record,
+                                                    reason,
+                                                  )
+                                                }
+                                                className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                                                  active
+                                                    ? 'bg-sky-100 text-sky-900 border-sky-300'
+                                                    : 'bg-white text-stone-600 border-stone-200'
+                                                }`}
+                                              >
+                                                {reason}
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (isScheduling) {
+                                              setSchedulingMakeupKey(null);
+                                            } else {
+                                              setSchedulingMakeupKey(rowScheduleKey);
+                                              setMakeupDateInput(getTodayLocalISO());
+                                            }
+                                          }}
+                                          className="min-h-[28px] rounded-xl bg-sky-600 hover:bg-sky-700 text-white px-2.5 py-1 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                        >
+                                          <RotateCcw className="w-3 h-3" />
+                                          <span>
+                                            {isScheduling ? 'Fechar' : 'Marcar reposição'}
+                                          </span>
+                                        </button>
+                                      </div>
+                                    )}
                                   </div>
                                 )}
 
