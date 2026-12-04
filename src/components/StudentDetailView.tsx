@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   Award,
   Ban,
@@ -18,11 +19,14 @@ import {
   History,
   Link2,
   ListMusic,
+  Loader2,
   MessageCircle,
   Minus,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
+  Search,
   Sparkles,
   Trash2,
   X,
@@ -64,8 +68,17 @@ import {
   isLessonPresent,
   normalizeExternalUrl,
 } from '../utils/date';
+import {
+  fetchSpotifyTracks,
+  getSpotifyImportKey,
+  isImportableSpotifyUrl,
+  mergeImportedTracksIntoFuture,
+} from '../services/spotify';
 import { CompleteSongModal } from './CompleteSongModal';
 import { StudentProfileModal } from './StudentProfileModal';
+
+const FUTURE_PREVIEW_LIMIT = 8;
+const FUTURE_EDIT_CUSTOM_LIMIT = 15;
 
 interface StudentDetailViewProps {
   student: Student;
@@ -113,20 +126,60 @@ export function StudentDetailView({
   const [completingEntryId, setCompletingEntryId] = useState<string | null>(null);
   const [lessonDate, setLessonDate] = useState<string>(() => getTodayLocalISO());
 
+  const studentRef = useRef(student);
+  studentRef.current = student;
+  const songsRef = useRef(songs);
+  songsRef.current = songs;
+  const spotifyAbortRef = useRef<AbortController | null>(null);
+  const lastAutoImportedKeyRef = useRef<string>(
+    getSpotifyImportKey(student.futurePlaylistUrl),
+  );
+
+  const [isImportingSpotify, setIsImportingSpotify] = useState(false);
+  const [spotifyImportFeedback, setSpotifyImportFeedback] = useState<string | null>(null);
+  const [spotifyImportError, setSpotifyImportError] = useState<string | null>(null);
+  const [lastImportUndo, setLastImportUndo] = useState<{
+    studentId: string;
+    prevFutureSongIds: string[];
+    prevFutureSongsCustom: string[];
+  } | null>(null);
+  const [showAllFutureSongs, setShowAllFutureSongs] = useState(false);
+  const [showAllEditFutureCustom, setShowAllEditFutureCustom] = useState(false);
+  const [futureSearchQuery, setFutureSearchQuery] = useState('');
+  const [confirmClearFutureCustom, setConfirmClearFutureCustom] = useState(false);
+
   useEffect(() => {
+    spotifyAbortRef.current?.abort();
+    spotifyAbortRef.current = null;
+    lastAutoImportedKeyRef.current = getSpotifyImportKey(studentRef.current.futurePlaylistUrl);
+
     setIsEditingContent(false);
     setIsEditingNext(false);
     setIsEditingFuture(false);
     setIsProfileOpen(false);
     setShowLessonSummary(false);
     setIsSchedulingMakeup(false);
-    setMakeupTimeInput(student.time || '15:00');
+    setMakeupTimeInput(studentRef.current.time || '15:00');
     setConfirmDelete(false);
     setNextSongInput('');
     setFutureSongInput('');
     setCompletingEntryId(null);
     setLessonDate(getTodayLocalISO());
+    setIsImportingSpotify(false);
+    setSpotifyImportFeedback(null);
+    setSpotifyImportError(null);
+    setLastImportUndo(null);
+    setShowAllFutureSongs(false);
+    setShowAllEditFutureCustom(false);
+    setFutureSearchQuery('');
+    setConfirmClearFutureCustom(false);
   }, [student.id]);
+
+  useEffect(() => {
+    return () => {
+      spotifyAbortRef.current?.abort();
+    };
+  }, []);
 
   const primaryStyles = getInstrumentStyles(
     student.lessonTypes[0] || student.lessonType,
@@ -171,9 +224,68 @@ export function StudentDetailView({
   const timeWithTeacher = formatTimeWithTeacher(student.startedMonth);
   const futurePlaylistHref = normalizeExternalUrl(student.futurePlaylistUrl);
   const playlistPlatform = getPlaylistPlatformLabel(student.futurePlaylistUrl);
+  const isSpotifyLink = isImportableSpotifyUrl(student.futurePlaylistUrl);
   const futureCount =
     futureSongsFromLibrary.length + (student.futureSongsCustom || []).length;
   const isFutureEmpty = futureCount === 0 && !futurePlaylistHref;
+
+  const customFutureEntries = useMemo(
+    () =>
+      (student.futureSongsCustom || []).map((item, originalIndex) => ({
+        item,
+        originalIndex,
+      })),
+    [student.futureSongsCustom],
+  );
+
+  const visibleLibraryFuture = useMemo(
+    () =>
+      showAllFutureSongs || futureCount <= FUTURE_PREVIEW_LIMIT
+        ? futureSongsFromLibrary
+        : futureSongsFromLibrary.slice(0, FUTURE_PREVIEW_LIMIT),
+    [showAllFutureSongs, futureCount, futureSongsFromLibrary],
+  );
+
+  const visibleCustomFuture = useMemo(() => {
+    if (showAllFutureSongs || futureCount <= FUTURE_PREVIEW_LIMIT) {
+      return customFutureEntries;
+    }
+    const remainingSlots = Math.max(0, FUTURE_PREVIEW_LIMIT - visibleLibraryFuture.length);
+    return customFutureEntries.slice(0, remainingSlots);
+  }, [showAllFutureSongs, futureCount, customFutureEntries, visibleLibraryFuture.length]);
+
+  const normalizedFutureQuery = futureSearchQuery.trim().toLowerCase();
+
+  const filteredLibraryFuture = useMemo(
+    () =>
+      normalizedFutureQuery
+        ? futureSongsFromLibrary.filter((song) =>
+            formatSongLabel(song).toLowerCase().includes(normalizedFutureQuery),
+          )
+        : futureSongsFromLibrary,
+    [futureSongsFromLibrary, normalizedFutureQuery],
+  );
+
+  const filteredCustomFuture = useMemo(
+    () =>
+      normalizedFutureQuery
+        ? customFutureEntries.filter((entry) =>
+            entry.item.toLowerCase().includes(normalizedFutureQuery),
+          )
+        : customFutureEntries,
+    [customFutureEntries, normalizedFutureQuery],
+  );
+
+  const displayedEditCustomFuture = useMemo(() => {
+    if (
+      normalizedFutureQuery ||
+      showAllEditFutureCustom ||
+      filteredCustomFuture.length <= FUTURE_EDIT_CUSTOM_LIMIT
+    ) {
+      return filteredCustomFuture;
+    }
+    return filteredCustomFuture.slice(0, FUTURE_EDIT_CUSTOM_LIMIT);
+  }, [normalizedFutureQuery, showAllEditFutureCustom, filteredCustomFuture]);
 
   const existingRecordForDate = useMemo(
     () => student.history.find((rec) => rec.date === lessonDate) || null,
@@ -906,6 +1018,154 @@ export function StudentDetailView({
       true,
     );
     onNotify(`"${song.title}" movida para o conteúdo da aula!`);
+  };
+
+  const handleImportSpotifyPlaylist = async (urlOverride?: string) => {
+    const rawUrl = (urlOverride ?? studentRef.current.futurePlaylistUrl ?? '').trim();
+    if (!isImportableSpotifyUrl(rawUrl)) {
+      setSpotifyImportError(
+        'Cole um link válido de playlist do Spotify (ex.: https://open.spotify.com/playlist/...).',
+      );
+      return;
+    }
+
+    spotifyAbortRef.current?.abort();
+    const controller = new AbortController();
+    spotifyAbortRef.current = controller;
+
+    const targetStudentId = studentRef.current.id;
+    lastAutoImportedKeyRef.current = getSpotifyImportKey(rawUrl);
+    setIsImportingSpotify(true);
+    setSpotifyImportError(null);
+    setSpotifyImportFeedback(null);
+
+    try {
+      const result = await fetchSpotifyTracks(rawUrl, controller.signal);
+      if (controller.signal.aborted || studentRef.current.id !== targetStudentId) {
+        return;
+      }
+
+      const latest = studentRef.current;
+      const merged = mergeImportedTracksIntoFuture({
+        tracks: result.tracks,
+        librarySongs: songsRef.current,
+        existingFutureSongIds: latest.futureSongIds || [],
+        existingFutureSongsCustom: latest.futureSongsCustom || [],
+      });
+
+      if (merged.addedTotalCount > 0) {
+        setLastImportUndo({
+          studentId: latest.id,
+          prevFutureSongIds: [...(latest.futureSongIds || [])],
+          prevFutureSongsCustom: [...(latest.futureSongsCustom || [])],
+        });
+
+        const nextStudent: Student = {
+          ...latest,
+          futureSongIds: merged.nextFutureSongIds,
+          futureSongsCustom: merged.nextFutureSongsCustom,
+          futurePlaylistUrl: rawUrl,
+          updatedAt: new Date().toISOString(),
+        };
+        onUpdateStudent(nextStudent, true);
+
+        const namePrefix = result.playlistName ? `Playlist "${result.playlistName}": ` : '';
+        const catalogNote =
+          merged.addedLibraryCount > 0
+            ? ` (${merged.addedLibraryCount} já no catálogo)`
+            : '';
+        const skippedNote =
+          merged.skippedCount > 0 ? ` • ${merged.skippedCount} já estava(m) na lista` : '';
+        const limitNote = result.maybeTruncatedAt100
+          ? ' • limite de 100 faixas do preview público'
+          : '';
+        const msg = `${namePrefix}${merged.addedTotalCount} música(s) adicionada(s)${catalogNote}${skippedNote}${limitNote}.`;
+        setSpotifyImportFeedback(msg);
+        onNotify(`${merged.addedTotalCount} música(s) importada(s) do Spotify!`);
+      } else {
+        if (latest.futurePlaylistUrl !== rawUrl) {
+          onUpdateStudent(
+            {
+              ...latest,
+              futurePlaylistUrl: rawUrl,
+              updatedAt: new Date().toISOString(),
+            },
+            true,
+          );
+        }
+        const alreadyMsg = `Todas as ${result.tracks.length} música(s) da playlist já estavam no Repertório Futuro.`;
+        setSpotifyImportFeedback(alreadyMsg);
+        onNotify(alreadyMsg);
+      }
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError')
+      ) {
+        return;
+      }
+      setSpotifyImportError(
+        err instanceof Error ? err.message : 'Erro ao importar playlist do Spotify.',
+      );
+    } finally {
+      if (spotifyAbortRef.current === controller) {
+        spotifyAbortRef.current = null;
+        setIsImportingSpotify(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!isEditingFuture) return;
+    const rawUrl = (student.futurePlaylistUrl || '').trim();
+    const key = getSpotifyImportKey(rawUrl);
+    if (!key) {
+      if (!rawUrl) {
+        lastAutoImportedKeyRef.current = '';
+      }
+      return;
+    }
+    if (key === lastAutoImportedKeyRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      const currentUrl = (studentRef.current.futurePlaylistUrl || '').trim();
+      const currentKey = getSpotifyImportKey(currentUrl);
+      if (!currentKey || currentKey === lastAutoImportedKeyRef.current) return;
+      void handleImportSpotifyPlaylist(currentUrl);
+    }, 450);
+
+    return () => window.clearTimeout(timer);
+  }, [student.futurePlaylistUrl, isEditingFuture]);
+
+  const handleUndoSpotifyImport = () => {
+    if (!lastImportUndo || lastImportUndo.studentId !== student.id) return;
+    onUpdateStudent(
+      {
+        ...student,
+        futureSongIds: lastImportUndo.prevFutureSongIds,
+        futureSongsCustom: lastImportUndo.prevFutureSongsCustom,
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+    setLastImportUndo(null);
+    setSpotifyImportFeedback(null);
+    onNotify('Importação da playlist desfeita.');
+  };
+
+  const handleClearAllFutureCustom = () => {
+    onUpdateStudent(
+      {
+        ...student,
+        futureSongsCustom: [],
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
+    setConfirmClearFutureCustom(false);
+    setShowAllEditFutureCustom(false);
+    setFutureSearchQuery('');
+    onNotify('Músicas anotadas do repertório futuro removidas.');
   };
 
   return (
@@ -2257,45 +2517,91 @@ export function StudentDetailView({
           isFutureEmpty ? (
             <div className="rounded-2xl border border-dashed border-stone-200 bg-stone-50/70 px-3.5 py-3.5 text-center">
               <p className="text-xs text-stone-500">
-                Nenhuma música no repertório futuro. Toque em <strong>Adicionar</strong> para anotar os pedidos do aluno.
+                Nenhuma música no repertório futuro. Toque em <strong>Adicionar</strong> para anotar os pedidos do aluno ou importar uma playlist do Spotify.
               </p>
             </div>
           ) : (
             <div className="space-y-2">
               {futurePlaylistHref && (
-                <a
-                  href={futurePlaylistHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={`rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2 transition ${
-                    playlistPlatform.isSpotify
-                      ? 'bg-emerald-50/70 hover:bg-emerald-100/70 border-emerald-200 text-emerald-900'
-                      : 'bg-violet-50/60 hover:bg-violet-100/70 border-violet-200 text-violet-900'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <Link2
-                      className={`w-4 h-4 shrink-0 ${
-                        playlistPlatform.isSpotify ? 'text-emerald-600' : 'text-violet-600'
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <a
+                      href={futurePlaylistHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`flex-1 min-w-0 rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2 transition ${
+                        playlistPlatform.isSpotify
+                          ? 'bg-emerald-50/70 hover:bg-emerald-100/70 border-emerald-200 text-emerald-900'
+                          : 'bg-violet-50/60 hover:bg-violet-100/70 border-violet-200 text-violet-900'
                       }`}
-                    />
-                    <span className="text-xs sm:text-sm font-bold truncate">
-                      {playlistPlatform.label}
-                    </span>
-                  </span>
-                  <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-75" />
-                </a>
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Link2
+                          className={`w-4 h-4 shrink-0 ${
+                            playlistPlatform.isSpotify ? 'text-emerald-600' : 'text-violet-600'
+                          }`}
+                        />
+                        <span className="text-xs sm:text-sm font-bold truncate">
+                          {playlistPlatform.label}
+                        </span>
+                      </span>
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                    </a>
+
+                    {isSpotifyLink && (
+                      <button
+                        type="button"
+                        onClick={() => void handleImportSpotifyPlaylist()}
+                        disabled={isImportingSpotify}
+                        aria-label="Importar músicas da playlist do Spotify"
+                        className="min-h-[42px] rounded-2xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100/70 disabled:opacity-60 text-emerald-800 px-3 py-2 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition"
+                      >
+                        {isImportingSpotify ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="w-3.5 h-3.5" />
+                        )}
+                        <span>{isImportingSpotify ? 'Buscando...' : 'Sincronizar'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {spotifyImportFeedback && (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
+                      <span className="min-w-0 flex-1 break-words">
+                        {spotifyImportFeedback}
+                      </span>
+                      {lastImportUndo?.studentId === student.id && (
+                        <button
+                          type="button"
+                          onClick={handleUndoSpotifyImport}
+                          className="font-bold text-emerald-700 hover:underline shrink-0 cursor-pointer"
+                        >
+                          Desfazer
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {spotifyImportError && (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 flex items-start gap-2 text-xs text-rose-800">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                      <span className="min-w-0 flex-1 break-words">{spotifyImportError}</span>
+                    </div>
+                  )}
+                </div>
               )}
-              {futureSongsFromLibrary.map((song) => (
+
+              {visibleLibraryFuture.map((song) => (
                 <div
                   key={song.id}
-                  className="rounded-2xl border border-violet-200/70 bg-violet-50/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+                  className="rounded-2xl border border-violet-200/70 bg-violet-50/40 px-3.5 py-2.5 flex items-center justify-between gap-2"
                 >
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-bold text-stone-900 truncate">
+                    <p className="text-sm font-bold text-stone-900 break-words">
                       {formatSongLabel(song)}
                     </p>
-                    <p className="text-xs text-stone-500 truncate">
+                    <p className="text-xs text-stone-500">
                       {[
                         song.instruments.join(' / '),
                         song.level,
@@ -2317,15 +2623,18 @@ export function StudentDetailView({
                   </button>
                 </div>
               ))}
-              {(student.futureSongsCustom || []).map((item, idx) => (
+
+              {visibleCustomFuture.map(({ item, originalIndex }) => (
                 <div
-                  key={`${item}-${idx}`}
-                  className="rounded-2xl border border-violet-200/70 bg-violet-50/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+                  key={`${item}-${originalIndex}`}
+                  className="rounded-2xl border border-violet-200/70 bg-violet-50/40 px-3.5 py-2.5 flex items-center justify-between gap-2"
                 >
-                  <span className="text-sm font-semibold text-stone-800">{item}</span>
+                  <span className="min-w-0 flex-1 text-sm font-semibold text-stone-800 break-words">
+                    {item}
+                  </span>
                   <button
                     type="button"
-                    onClick={() => onQuickStartCustomFutureSong(item, idx)}
+                    onClick={() => onQuickStartCustomFutureSong(item, originalIndex)}
                     className="min-h-[32px] px-2.5 py-1 rounded-xl bg-white border border-violet-200 hover:bg-violet-100/70 text-[11px] font-bold text-violet-800 inline-flex items-center gap-1 shrink-0 cursor-pointer"
                   >
                     <Play className="w-3 h-3" />
@@ -2333,6 +2642,26 @@ export function StudentDetailView({
                   </button>
                 </div>
               ))}
+
+              {futureCount > FUTURE_PREVIEW_LIMIT && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllFutureSongs((prev) => !prev)}
+                  className="w-full min-h-[38px] rounded-2xl border border-violet-200/80 bg-violet-50/40 hover:bg-violet-100/70 text-violet-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
+                >
+                  {showAllFutureSongs ? (
+                    <>
+                      <ChevronUp className="w-4 h-4" />
+                      <span>Mostrar menos</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="w-4 h-4" />
+                      <span>Ver todas as {futureCount} músicas</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           )
         ) : (
@@ -2366,7 +2695,7 @@ export function StudentDetailView({
             </div>
 
             {/* Link de playlist (Spotify, YouTube Music, etc.) */}
-            <div className="rounded-2xl bg-stone-50 border border-stone-200/80 p-3 space-y-1.5">
+            <div className="rounded-2xl bg-stone-50 border border-stone-200/80 p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-700">
                   <Link2 className="w-3.5 h-3.5 text-emerald-600" />
@@ -2384,6 +2713,7 @@ export function StudentDetailView({
                   </a>
                 )}
               </div>
+
               <div className="flex items-center gap-1.5">
                 <input
                   type="text"
@@ -2391,6 +2721,11 @@ export function StudentDetailView({
                   value={student.futurePlaylistUrl || ''}
                   onChange={(e) => {
                     const val = e.target.value;
+                    if (!val.trim()) {
+                      lastAutoImportedKeyRef.current = '';
+                      setSpotifyImportError(null);
+                      setSpotifyImportFeedback(null);
+                    }
                     const nextStudent = {
                       ...student,
                       updatedAt: new Date().toISOString(),
@@ -2410,6 +2745,13 @@ export function StudentDetailView({
                     type="button"
                     aria-label="Limpar link da playlist"
                     onClick={() => {
+                      spotifyAbortRef.current?.abort();
+                      spotifyAbortRef.current = null;
+                      lastAutoImportedKeyRef.current = '';
+                      setIsImportingSpotify(false);
+                      setSpotifyImportFeedback(null);
+                      setSpotifyImportError(null);
+                      setLastImportUndo(null);
                       const nextStudent = {
                         ...student,
                         updatedAt: new Date().toISOString(),
@@ -2423,27 +2765,111 @@ export function StudentDetailView({
                   </button>
                 )}
               </div>
+
+              {!isSpotifyLink && (
+                <p className="text-[11px] text-stone-500">
+                  Cole um link público do Spotify para importar as músicas automaticamente.
+                </p>
+              )}
+
+              {isSpotifyLink && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isImportingSpotify}
+                    onClick={() => void handleImportSpotifyPlaylist()}
+                    className="flex-1 min-h-[38px] rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-75 text-white text-xs font-bold px-3 py-2 inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
+                  >
+                    {isImportingSpotify ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Buscando músicas do Spotify...</span>
+                      </>
+                    ) : (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Importar músicas do Spotify</span>
+                      </>
+                    )}
+                  </button>
+
+                  {isImportingSpotify && (
+                    <button
+                      type="button"
+                      onClick={() => spotifyAbortRef.current?.abort()}
+                      className="min-h-[38px] rounded-xl border border-stone-200 bg-white hover:bg-stone-100 text-stone-700 text-xs font-semibold px-3 py-2 shrink-0 cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {spotifyImportFeedback && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
+                  <span className="min-w-0 flex-1 break-words">{spotifyImportFeedback}</span>
+                  {lastImportUndo?.studentId === student.id && (
+                    <button
+                      type="button"
+                      onClick={handleUndoSpotifyImport}
+                      className="font-bold text-emerald-700 hover:underline shrink-0 cursor-pointer"
+                    >
+                      Desfazer
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {spotifyImportError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 flex items-start gap-2 text-xs text-rose-800">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                  <span className="min-w-0 flex-1 break-words">{spotifyImportError}</span>
+                </div>
+              )}
             </div>
 
-            {futureSongsFromLibrary.length > 0 && (
+            {futureCount > 10 && (
+              <div className="relative">
+                <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={futureSearchQuery}
+                  onChange={(e) => setFutureSearchQuery(e.target.value)}
+                  placeholder="Filtrar músicas do repertório futuro..."
+                  className="w-full min-h-[38px] rounded-xl border border-stone-200 bg-stone-50 focus:bg-white pl-9 pr-8 py-1.5 text-base sm:text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+                {futureSearchQuery && (
+                  <button
+                    type="button"
+                    aria-label="Limpar filtro do repertório futuro"
+                    onClick={() => setFutureSearchQuery('')}
+                    className="w-7 h-7 rounded-full hover:bg-stone-200 text-stone-400 hover:text-stone-700 flex items-center justify-center absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {filteredLibraryFuture.length > 0 && (
               <div className="space-y-2">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
-                  Do catálogo de músicas
+                  Do catálogo de músicas ({filteredLibraryFuture.length})
                 </p>
-                {futureSongsFromLibrary.map((song) => (
+                {filteredLibraryFuture.map((song) => (
                   <div
                     key={song.id}
-                    className="rounded-2xl border border-violet-200/70 bg-violet-50/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
+                    className="rounded-2xl border border-violet-200/70 bg-violet-50/40 px-3.5 py-2.5 flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-bold text-stone-900 truncate">
+                      <p className="text-sm font-bold text-stone-900 break-words">
                         {formatSongLabel(song)}
                       </p>
-                      <p className="text-xs text-stone-500 truncate">
+                      <p className="text-xs text-stone-500">
                         {song.instruments.join(' / ')} • {song.level}
                       </p>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => handleStartFutureLibrarySong(song)}
@@ -2468,35 +2894,97 @@ export function StudentDetailView({
 
             {(student.futureSongsCustom || []).length > 0 && (
               <div className="space-y-2">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
-                  Anotadas manualmente
-                </p>
-                {(student.futureSongsCustom || []).map((item, idx) => (
-                  <div
-                    key={`${item}-${idx}`}
-                    className="rounded-2xl border border-violet-200/70 bg-violet-50/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
-                  >
-                    <span className="text-sm font-semibold text-stone-800">{item}</span>
-                    <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
+                    Anotadas manualmente ({(student.futureSongsCustom || []).length})
+                  </p>
+                  {(student.futureSongsCustom || []).length > 1 &&
+                    (!confirmClearFutureCustom ? (
                       <button
                         type="button"
-                        onClick={() => onQuickStartCustomFutureSong(item, idx)}
-                        className="px-2.5 py-1 rounded-xl bg-white border border-violet-200 hover:bg-violet-100/70 text-[11px] font-semibold text-violet-800 inline-flex items-center gap-1 cursor-pointer"
+                        onClick={() => setConfirmClearFutureCustom(true)}
+                        className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
                       >
-                        <Play className="w-3 h-3" />
-                        <span>Iniciar</span>
+                        Limpar todas
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveFutureCustom(idx)}
-                        aria-label={`Remover ${item}`}
-                        className="w-7 h-7 rounded-full hover:bg-rose-100 text-stone-400 hover:text-rose-600 flex items-center justify-center cursor-pointer"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] font-semibold text-rose-700">
+                          Remover todas?
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleClearAllFutureCustom}
+                          className="px-2 py-0.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          Confirmar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearFutureCustom(false)}
+                          className="px-2 py-0.5 rounded-lg border border-stone-200 bg-white text-stone-600 text-[11px] font-semibold cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    ))}
+                </div>
+
+                {filteredCustomFuture.length === 0 && normalizedFutureQuery ? (
+                  <p className="text-xs text-stone-500 text-center py-2">
+                    Nenhuma música encontrada para "{futureSearchQuery.trim()}".
+                  </p>
+                ) : (
+                  displayedEditCustomFuture.map(({ item, originalIndex }) => (
+                    <div
+                      key={`${item}-${originalIndex}`}
+                      className="rounded-2xl border border-violet-200/70 bg-violet-50/40 px-3.5 py-2.5 flex items-center justify-between gap-2"
+                    >
+                      <span className="min-w-0 flex-1 text-sm font-semibold text-stone-800 break-words">
+                        {item}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onQuickStartCustomFutureSong(item, originalIndex)}
+                          className="px-2.5 py-1 rounded-xl bg-white border border-violet-200 hover:bg-violet-100/70 text-[11px] font-semibold text-violet-800 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Play className="w-3 h-3" />
+                          <span>Iniciar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveFutureCustom(originalIndex)}
+                          aria-label={`Remover ${item}`}
+                          className="w-7 h-7 rounded-full hover:bg-rose-100 text-stone-400 hover:text-rose-600 flex items-center justify-center cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))
+                )}
+
+                {!normalizedFutureQuery &&
+                  filteredCustomFuture.length > FUTURE_EDIT_CUSTOM_LIMIT && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllEditFutureCustom((prev) => !prev)}
+                      className="w-full min-h-[36px] rounded-xl border border-violet-200/80 bg-violet-50/40 hover:bg-violet-100/70 text-violet-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition"
+                    >
+                      {showAllEditFutureCustom ? (
+                        <>
+                          <ChevronUp className="w-4 h-4" />
+                          <span>Mostrar menos</span>
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown className="w-4 h-4" />
+                          <span>Mostrar todas as {filteredCustomFuture.length} anotadas</span>
+                        </>
+                      )}
+                    </button>
+                  )}
               </div>
             )}
 

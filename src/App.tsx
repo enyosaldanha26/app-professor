@@ -736,9 +736,10 @@ export function App() {
 
   const handleQuickStartCustomFutureSong = (itemText: string, index: number) => {
     if (!selectedStudent) return;
-    const parts = itemText.split(' - ');
-    const title = parts[0]?.trim() || itemText.trim();
-    const artist = parts.slice(1).join(' - ').trim();
+    const trimmed = itemText.trim();
+    const sepIdx = trimmed.lastIndexOf(' - ');
+    const title = sepIdx > 0 ? trimmed.slice(0, sepIdx).trim() : trimmed;
+    const artist = sepIdx > 0 ? trimmed.slice(sepIdx + 3).trim() : '';
     setEditingSong(null);
     setSongPrefill({
       title,

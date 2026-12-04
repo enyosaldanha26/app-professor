@@ -1,8 +1,11 @@
+import { useEffect, useState } from 'react';
 import {
   Award,
   Cake,
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Edit3,
   ExternalLink,
@@ -32,6 +35,8 @@ import {
   normalizeExternalUrl,
 } from '../utils/date';
 
+const PROFILE_FUTURE_PREVIEW_LIMIT = 8;
+
 interface StudentProfileModalProps {
   isOpen: boolean;
   student: Student;
@@ -51,6 +56,12 @@ export function StudentProfileModal({
   onCompleteSong,
   onReopenSong,
 }: StudentProfileModalProps) {
+  const [showAllFuture, setShowAllFuture] = useState(false);
+
+  useEffect(() => {
+    setShowAllFuture(false);
+  }, [student.id, isOpen]);
+
   if (!isOpen) return null;
 
   const songMap = new Map(songs.map((s) => [s.id, s]));
@@ -64,6 +75,15 @@ export function StudentProfileModal({
   const futureLibrarySongs = student.futureSongIds
     .map((id) => songMap.get(id))
     .filter((s): s is Song => Boolean(s));
+
+  const totalFutureSongs = futureLibrarySongs.length + student.futureSongsCustom.length;
+  const visibleFutureLibrarySongs = showAllFuture
+    ? futureLibrarySongs
+    : futureLibrarySongs.slice(0, PROFILE_FUTURE_PREVIEW_LIMIT);
+  const remainingCustomSlots = showAllFuture
+    ? student.futureSongsCustom.length
+    : Math.max(0, PROFILE_FUTURE_PREVIEW_LIMIT - visibleFutureLibrarySongs.length);
+  const visibleFutureCustomSongs = student.futureSongsCustom.slice(0, remainingCustomSlots);
 
   const completedEntries = student.songProgress
     .filter((entry) => entry.status === 'completed' && songMap.has(entry.songId))
@@ -364,12 +384,12 @@ export function StudentProfileModal({
                           <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-75" />
                         </a>
                       )}
-                      {futureLibrarySongs.map((song) => (
+                      {visibleFutureLibrarySongs.map((song) => (
                         <div
                           key={song.id}
                           className="rounded-2xl border border-amber-200/70 bg-amber-50/50 px-3.5 py-2.5"
                         >
-                          <p className="text-sm font-bold text-stone-900">
+                          <p className="text-sm font-bold text-stone-900 break-words">
                             {formatSongLabel(song)}
                           </p>
                           <p className="text-[11px] text-stone-500">
@@ -379,14 +399,33 @@ export function StudentProfileModal({
                           </p>
                         </div>
                       ))}
-                      {student.futureSongsCustom.map((item, idx) => (
+                      {visibleFutureCustomSongs.map((item, idx) => (
                         <div
                           key={`${item}-${idx}`}
-                          className="rounded-2xl border border-amber-200/70 bg-amber-50/50 px-3.5 py-2.5 text-sm font-semibold text-stone-800"
+                          className="rounded-2xl border border-amber-200/70 bg-amber-50/50 px-3.5 py-2.5 text-sm font-semibold text-stone-800 break-words"
                         >
                           {item}
                         </div>
                       ))}
+                      {totalFutureSongs > PROFILE_FUTURE_PREVIEW_LIMIT && (
+                        <button
+                          type="button"
+                          onClick={() => setShowAllFuture((prev) => !prev)}
+                          className="w-full min-h-[36px] rounded-xl border border-amber-200/80 bg-amber-50/40 hover:bg-amber-100/60 text-amber-900 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          {showAllFuture ? (
+                            <>
+                              <ChevronUp className="w-3.5 h-3.5" />
+                              <span>Mostrar menos</span>
+                            </>
+                          ) : (
+                            <>
+                              <ChevronDown className="w-3.5 h-3.5" />
+                              <span>Ver todas as {totalFutureSongs} músicas</span>
+                            </>
+                          )}
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
