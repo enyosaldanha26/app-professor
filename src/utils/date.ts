@@ -630,6 +630,32 @@ export function normalizeExternalUrl(raw?: string): string {
   return `https://${trimmed}`;
 }
 
+export function getPlaylistPlatformLabel(url?: string): {
+  label: string;
+  isSpotify: boolean;
+} {
+  const normalized = normalizeExternalUrl(url).toLowerCase();
+  if (!normalized) {
+    return { label: 'Abrir playlist', isSpotify: false };
+  }
+  if (normalized.includes('spotify.com') || normalized.includes('spotify.link')) {
+    return { label: 'Abrir playlist no Spotify', isSpotify: true };
+  }
+  if (normalized.includes('music.youtube.com')) {
+    return { label: 'Abrir no YouTube Music', isSpotify: false };
+  }
+  if (normalized.includes('youtube.com') || normalized.includes('youtu.be')) {
+    return { label: 'Abrir playlist no YouTube', isSpotify: false };
+  }
+  if (normalized.includes('music.apple.com')) {
+    return { label: 'Abrir no Apple Music', isSpotify: false };
+  }
+  if (normalized.includes('deezer.com')) {
+    return { label: 'Abrir no Deezer', isSpotify: false };
+  }
+  return { label: 'Abrir playlist', isSpotify: false };
+}
+
 export function formatCapoLabel(capo?: number | null): string {
   if (typeof capo !== 'number' || Number.isNaN(capo) || capo < 1 || capo > 12) {
     return '';

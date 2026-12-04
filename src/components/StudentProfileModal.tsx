@@ -6,6 +6,7 @@ import {
   Clock,
   Edit3,
   ExternalLink,
+  Link2,
   MessageCircle,
   Music,
   RotateCcw,
@@ -26,6 +27,7 @@ import {
   formatWeeksLabel,
   getInstrumentStyles,
   getPerformanceStyles,
+  getPlaylistPlatformLabel,
   getStudentAge,
   normalizeExternalUrl,
 } from '../utils/date';
@@ -67,10 +69,14 @@ export function StudentProfileModal({
     .filter((entry) => entry.status === 'completed' && songMap.has(entry.songId))
     .sort((a, b) => (b.completedAt || '').localeCompare(a.completedAt || ''));
 
+  const futurePlaylistHref = normalizeExternalUrl(student.futurePlaylistUrl);
+  const playlistPlatform = getPlaylistPlatformLabel(student.futurePlaylistUrl);
+
   const hasAnyRepertoire =
     activeEntries.length > 0 ||
     futureLibrarySongs.length > 0 ||
     student.futureSongsCustom.length > 0 ||
+    Boolean(futurePlaylistHref) ||
     completedEntries.length > 0;
 
   return (
@@ -322,7 +328,9 @@ export function StudentProfileModal({
                 )}
 
                 {/* Repertório Futuro */}
-                {(futureLibrarySongs.length > 0 || student.futureSongsCustom.length > 0) && (
+                {(futureLibrarySongs.length > 0 ||
+                  student.futureSongsCustom.length > 0 ||
+                  Boolean(futurePlaylistHref)) && (
                   <div className="space-y-2">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 flex items-center gap-1">
                       <Sparkles className="w-3.5 h-3.5 text-amber-600" />
@@ -332,6 +340,30 @@ export function StudentProfileModal({
                       </span>
                     </p>
                     <div className="space-y-1.5">
+                      {futurePlaylistHref && (
+                        <a
+                          href={futurePlaylistHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={`rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2 transition ${
+                            playlistPlatform.isSpotify
+                              ? 'bg-emerald-50/70 hover:bg-emerald-100/70 border-emerald-200 text-emerald-900'
+                              : 'bg-amber-50/70 hover:bg-amber-100/70 border-amber-200 text-amber-900'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <Link2
+                              className={`w-4 h-4 shrink-0 ${
+                                playlistPlatform.isSpotify ? 'text-emerald-600' : 'text-amber-600'
+                              }`}
+                            />
+                            <span className="text-xs font-bold truncate">
+                              {playlistPlatform.label}
+                            </span>
+                          </span>
+                          <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                        </a>
+                      )}
                       {futureLibrarySongs.map((song) => (
                         <div
                           key={song.id}

@@ -82,6 +82,7 @@ export function CalendarTab({
   const [makeupDateInput, setMakeupDateInput] = useState<string>(() =>
     getTodayLocalISO(),
   );
+  const [makeupTimeInput, setMakeupTimeInput] = useState<string>('15:00');
 
   const upcomingBirthdays = useMemo(
     () => getUpcomingBirthdays(students, 7),
@@ -205,7 +206,11 @@ export function CalendarTab({
       }
     }
 
-    list.sort((a, b) => a.student.time.localeCompare(b.student.time));
+    list.sort((a, b) =>
+      (a.record?.time || a.student.time).localeCompare(
+        b.record?.time || b.student.time,
+      ),
+    );
     return list;
   }, [students, selectedDateISO, selectedWeekday]);
 
@@ -354,6 +359,7 @@ export function CalendarTab({
         ) {
           const copy = { ...r };
           delete copy.makeupCompletedDate;
+          delete copy.makeupCompletedTime;
           return copy;
         }
         return r;
@@ -571,6 +577,7 @@ export function CalendarTab({
         delete updated.makeupEligibility;
         delete updated.makeupReason;
         delete updated.makeupCompletedDate;
+        delete updated.makeupCompletedTime;
       }
       return updated;
     });
@@ -613,6 +620,7 @@ export function CalendarTab({
       if (eligibility === 'ineligible') {
         delete updated.makeupReason;
         delete updated.makeupCompletedDate;
+        delete updated.makeupCompletedTime;
       }
       return updated;
     });
@@ -669,6 +677,7 @@ export function CalendarTab({
     student: Student,
     missedRecord: LessonRecord,
     makeupDateISO: string,
+    makeupTime: string,
   ) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(makeupDateISO)) {
       onNotify('Escolha uma data válida para a reposição.');
@@ -685,6 +694,10 @@ export function CalendarTab({
       return;
     }
 
+    const cleanTime = /^\d{2}:\d{2}$/.test(makeupTime.trim())
+      ? makeupTime.trim()
+      : student.time || '';
+
     const makeupPresentRec: LessonRecord = {
       id: existingOnMakeupDate?.id || createId('lesson'),
       date: makeupDateISO,
@@ -698,14 +711,21 @@ export function CalendarTab({
       isMakeupForDate: missedRecord.date,
       paymentStatus: 'pending',
     };
+    if (cleanTime) {
+      makeupPresentRec.time = cleanTime;
+    }
 
     let nextHistory = (student.history || []).map((r) => {
       if (r.id === missedRecord.id) {
-        return {
+        const updatedMissed: LessonRecord = {
           ...r,
           makeupEligibility: 'eligible' as const,
           makeupCompletedDate: makeupDateISO,
         };
+        if (cleanTime) {
+          updatedMissed.makeupCompletedTime = cleanTime;
+        }
+        return updatedMissed;
       }
       if (existingOnMakeupDate && r.id === existingOnMakeupDate.id) {
         return makeupPresentRec;
@@ -728,7 +748,9 @@ export function CalendarTab({
     );
     setSchedulingMakeupKey(null);
     onNotify(
-      `Reposição de ${student.name} marcada em ${formatDateBR(makeupDateISO)}!`,
+      `Reposição de ${student.name} marcada para ${formatDateBR(makeupDateISO)}${
+        cleanTime ? ` às ${formatTimeBR(cleanTime)}` : ''
+      }!`,
     );
   };
 
@@ -993,6 +1015,7 @@ export function CalendarTab({
                             } else {
                               setSchedulingMakeupKey(key);
                               setMakeupDateInput(getTodayLocalISO());
+                              setMakeupTimeInput(student.time || '15:00');
                             }
                           }}
                           className="min-h-[32px] rounded-xl bg-sky-600 hover:bg-sky-700 text-white px-2.5 py-1 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
@@ -1003,21 +1026,46 @@ export function CalendarTab({
                       </div>
 
                       {isScheduling && (
-                        <div className="flex items-center gap-2 rounded-2xl bg-white border border-sky-200 p-2">
-                          <input
-                            type="date"
-                            value={makeupDateInput}
-                            onChange={(e) => setMakeupDateInput(e.target.value)}
-                            className="min-w-0 flex-1 min-h-[34px] rounded-xl border border-stone-200 px-2.5 py-1 text-xs font-semibold"
-                          />
+                        <div className="space-y-2 rounded-2xl bg-white border border-sky-200 p-2.5">
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[10px] font-semibold text-stone-500 mb-0.5">
+                                Dia
+                              </label>
+                              <input
+                                type="date"
+                                aria-label="Data da reposição"
+                                value={makeupDateInput}
+                                onChange={(e) => setMakeupDateInput(e.target.value)}
+                                className="w-full min-h-[34px] rounded-xl border border-stone-200 px-2 py-1 text-xs font-semibold"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-stone-500 mb-0.5">
+                                Horário
+                              </label>
+                              <input
+                                type="time"
+                                aria-label="Horário da reposição"
+                                value={makeupTimeInput}
+                                onChange={(e) => setMakeupTimeInput(e.target.value)}
+                                className="w-full min-h-[34px] rounded-xl border border-stone-200 px-2 py-1 text-xs font-semibold"
+                              />
+                            </div>
+                          </div>
                           <button
                             type="button"
                             onClick={() =>
-                              handleConfirmMakeup(student, record, makeupDateInput)
+                              handleConfirmMakeup(
+                                student,
+                                record,
+                                makeupDateInput,
+                                makeupTimeInput,
+                              )
                             }
-                            className="min-h-[34px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1 text-xs font-bold cursor-pointer shrink-0"
+                            className="w-full min-h-[34px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1 text-xs font-bold cursor-pointer"
                           >
-                            Confirmar
+                            Confirmar reposição
                           </button>
                         </div>
                       )}
@@ -1113,7 +1161,7 @@ export function CalendarTab({
                         <div className="flex items-center gap-2.5 min-w-0">
                           <div className="min-w-[48px] rounded-xl bg-stone-100 px-1.5 py-1.5 text-center shrink-0">
                             <span className="block text-[11px] font-extrabold text-stone-900 leading-none">
-                              {formatTimeBR(student.time)}
+                              {formatTimeBR(record?.time || student.time)}
                             </span>
                             <span className="block text-[10px] font-semibold text-stone-500 mt-1">
                               {student.durationMinutes} min
@@ -1246,6 +1294,9 @@ export function CalendarTab({
                                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 border border-emerald-200 px-2.5 py-0.5 font-bold text-emerald-800">
                                     <Check className="w-3 h-3" strokeWidth={2.8} />
                                     Reposta em {formatDateBR(record.makeupCompletedDate)}
+                                    {record.makeupCompletedTime
+                                      ? ` às ${formatTimeBR(record.makeupCompletedTime)}`
+                                      : ''}
                                   </span>
                                   {canceledBy && (
                                     <span className="inline-flex items-center rounded-full bg-stone-200 px-2 py-0.5 text-[10px] font-bold text-stone-700">
@@ -1326,6 +1377,7 @@ export function CalendarTab({
                                         } else {
                                           setSchedulingMakeupKey(rowScheduleKey);
                                           setMakeupDateInput(getTodayLocalISO());
+                                          setMakeupTimeInput(student.time || '15:00');
                                         }
                                       }}
                                       className="min-h-[28px] rounded-xl bg-sky-600 hover:bg-sky-700 text-white px-2.5 py-1 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
@@ -1422,6 +1474,7 @@ export function CalendarTab({
                                             } else {
                                               setSchedulingMakeupKey(rowScheduleKey);
                                               setMakeupDateInput(getTodayLocalISO());
+                                              setMakeupTimeInput(student.time || '15:00');
                                             }
                                           }}
                                           className="min-h-[28px] rounded-xl bg-sky-600 hover:bg-sky-700 text-white px-2.5 py-1 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
@@ -1437,15 +1490,37 @@ export function CalendarTab({
                                 )}
 
                                 {eligibility === 'eligible' && isScheduling && (
-                                  <div className="flex items-center gap-2 pt-1">
-                                    <input
-                                      type="date"
-                                      value={makeupDateInput}
-                                      onChange={(e) =>
-                                        setMakeupDateInput(e.target.value)
-                                      }
-                                      className="min-w-0 flex-1 min-h-[34px] rounded-xl border border-stone-200 bg-white px-2.5 py-1 text-xs font-semibold"
-                                    />
+                                  <div className="space-y-2 pt-1.5 border-t border-stone-200/70">
+                                    <div className="grid grid-cols-2 gap-2">
+                                      <div>
+                                        <label className="block text-[10px] font-semibold text-stone-500 mb-0.5">
+                                          Dia
+                                        </label>
+                                        <input
+                                          type="date"
+                                          aria-label="Data da reposição"
+                                          value={makeupDateInput}
+                                          onChange={(e) =>
+                                            setMakeupDateInput(e.target.value)
+                                          }
+                                          className="w-full min-h-[34px] rounded-xl border border-stone-200 bg-white px-2 py-1 text-xs font-semibold"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label className="block text-[10px] font-semibold text-stone-500 mb-0.5">
+                                          Horário
+                                        </label>
+                                        <input
+                                          type="time"
+                                          aria-label="Horário da reposição"
+                                          value={makeupTimeInput}
+                                          onChange={(e) =>
+                                            setMakeupTimeInput(e.target.value)
+                                          }
+                                          className="w-full min-h-[34px] rounded-xl border border-stone-200 bg-white px-2 py-1 text-xs font-semibold"
+                                        />
+                                      </div>
+                                    </div>
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -1453,11 +1528,12 @@ export function CalendarTab({
                                           student,
                                           record,
                                           makeupDateInput,
+                                          makeupTimeInput,
                                         )
                                       }
-                                      className="min-h-[34px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1 text-xs font-bold cursor-pointer shrink-0"
+                                      className="w-full min-h-[34px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1 text-xs font-bold cursor-pointer"
                                     >
-                                      Confirmar
+                                      Confirmar reposição
                                     </button>
                                   </div>
                                 )}

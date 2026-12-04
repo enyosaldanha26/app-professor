@@ -16,6 +16,7 @@ import {
   Edit3,
   ExternalLink,
   History,
+  Link2,
   ListMusic,
   MessageCircle,
   Minus,
@@ -56,6 +57,7 @@ import {
   getInstrumentStyles,
   getPackageLessonProgress,
   getPerformanceStyles,
+  getPlaylistPlatformLabel,
   getSongLevelStyles,
   getStudentAge,
   getTodayLocalISO,
@@ -101,6 +103,9 @@ export function StudentDetailView({
   const [makeupDateInput, setMakeupDateInput] = useState<string>(() =>
     getTodayLocalISO(),
   );
+  const [makeupTimeInput, setMakeupTimeInput] = useState<string>(
+    () => student.time || '15:00',
+  );
   const [nextSongInput, setNextSongInput] = useState('');
   const [futureSongInput, setFutureSongInput] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -115,6 +120,7 @@ export function StudentDetailView({
     setIsProfileOpen(false);
     setShowLessonSummary(false);
     setIsSchedulingMakeup(false);
+    setMakeupTimeInput(student.time || '15:00');
     setConfirmDelete(false);
     setNextSongInput('');
     setFutureSongInput('');
@@ -163,8 +169,11 @@ export function StudentDetailView({
 
   const studentAge = getStudentAge(student);
   const timeWithTeacher = formatTimeWithTeacher(student.startedMonth);
-  const isFutureEmpty =
-    futureSongsFromLibrary.length === 0 && (student.futureSongsCustom || []).length === 0;
+  const futurePlaylistHref = normalizeExternalUrl(student.futurePlaylistUrl);
+  const playlistPlatform = getPlaylistPlatformLabel(student.futurePlaylistUrl);
+  const futureCount =
+    futureSongsFromLibrary.length + (student.futureSongsCustom || []).length;
+  const isFutureEmpty = futureCount === 0 && !futurePlaylistHref;
 
   const existingRecordForDate = useMemo(
     () => student.history.find((rec) => rec.date === lessonDate) || null,
@@ -288,6 +297,7 @@ export function StudentDetailView({
         ) {
           const copy = { ...r };
           delete copy.makeupCompletedDate;
+          delete copy.makeupCompletedTime;
           return copy;
         }
         return r;
@@ -331,6 +341,9 @@ export function StudentDetailView({
     }
     if (existing?.isMakeupForDate) {
       baseRecord.isMakeupForDate = existing.isMakeupForDate;
+    }
+    if (existing?.time) {
+      baseRecord.time = existing.time;
     }
     if (existing?.paidAt) baseRecord.paidAt = existing.paidAt;
     if (typeof existing?.amountPaid === 'number') {
@@ -443,6 +456,7 @@ export function StudentDetailView({
         delete updated.makeupEligibility;
         delete updated.makeupReason;
         delete updated.makeupCompletedDate;
+        delete updated.makeupCompletedTime;
       }
       return updated;
     });
@@ -478,6 +492,7 @@ export function StudentDetailView({
       if (eligibility === 'ineligible') {
         delete updated.makeupReason;
         delete updated.makeupCompletedDate;
+        delete updated.makeupCompletedTime;
       }
       return updated;
     });
@@ -527,6 +542,7 @@ export function StudentDetailView({
   const handleConfirmMakeup = (
     missedRecord: LessonRecord,
     makeupDateISO: string,
+    makeupTime: string,
   ) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(makeupDateISO)) {
       onNotify('Escolha uma data válida para a reposição.');
@@ -542,6 +558,10 @@ export function StudentDetailView({
       return;
     }
 
+    const cleanTime = /^\d{2}:\d{2}$/.test(makeupTime.trim())
+      ? makeupTime.trim()
+      : student.time || '';
+
     const makeupRec: LessonRecord = {
       id: existingOnMakeup?.id || createId('lesson'),
       date: makeupDateISO,
@@ -555,14 +575,21 @@ export function StudentDetailView({
       isMakeupForDate: missedRecord.date,
       paymentStatus: 'pending',
     };
+    if (cleanTime) {
+      makeupRec.time = cleanTime;
+    }
 
     let nextHistory = student.history.map((rec) => {
       if (rec.id === missedRecord.id) {
-        return {
+        const updatedMissed: LessonRecord = {
           ...rec,
           makeupEligibility: 'eligible' as const,
           makeupCompletedDate: makeupDateISO,
         };
+        if (cleanTime) {
+          updatedMissed.makeupCompletedTime = cleanTime;
+        }
+        return updatedMissed;
       }
       if (existingOnMakeup && rec.id === existingOnMakeup.id) {
         return makeupRec;
@@ -583,7 +610,11 @@ export function StudentDetailView({
       true,
     );
     setIsSchedulingMakeup(false);
-    onNotify(`Reposição registrada em ${formatDateBR(makeupDateISO)}!`);
+    onNotify(
+      `Reposição registrada para ${formatDateBR(makeupDateISO)}${
+        cleanTime ? ` às ${formatTimeBR(cleanTime)}` : ''
+      }!`,
+    );
   };
 
   const handleDeleteLessonRecord = (recordId: string) => {
@@ -1105,6 +1136,9 @@ export function StudentDetailView({
                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 border border-emerald-200 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
                       <Check className="w-3 h-3" strokeWidth={2.8} />
                       Reposta em {formatDateBR(existingRecordForDate.makeupCompletedDate)}
+                      {existingRecordForDate.makeupCompletedTime
+                        ? ` às ${formatTimeBR(existingRecordForDate.makeupCompletedTime)}`
+                        : ''}
                     </span>
                     {existingRecordForDate.canceledBy && (
                       <span className="inline-flex items-center rounded-full bg-stone-200 px-2 py-0.5 text-[10px] font-bold text-stone-700">
@@ -1169,6 +1203,7 @@ export function StudentDetailView({
                           onClick={() => {
                             setIsSchedulingMakeup((prev) => !prev);
                             setMakeupDateInput(getTodayLocalISO());
+                            setMakeupTimeInput(student.time || '15:00');
                           }}
                           className="min-h-[28px] rounded-xl bg-sky-600 hover:bg-sky-700 text-white px-2.5 py-1 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                         >
@@ -1259,6 +1294,7 @@ export function StudentDetailView({
                               onClick={() => {
                                 setIsSchedulingMakeup((prev) => !prev);
                                 setMakeupDateInput(getTodayLocalISO());
+                                setMakeupTimeInput(student.time || '15:00');
                               }}
                               className="min-h-[28px] rounded-xl bg-sky-600 hover:bg-sky-700 text-white px-2.5 py-1 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                             >
@@ -1273,24 +1309,45 @@ export function StudentDetailView({
                     )}
 
                     {eligibility === 'eligible' && isSchedulingMakeup && (
-                      <div className="flex items-center gap-2 pt-1">
-                        <input
-                          type="date"
-                          value={makeupDateInput}
-                          onChange={(e) => setMakeupDateInput(e.target.value)}
-                          className="min-w-0 flex-1 min-h-[34px] rounded-xl border border-stone-200 px-2.5 py-1 text-xs font-semibold"
-                        />
+                      <div className="space-y-2 pt-1.5 border-t border-stone-100">
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[10px] font-semibold text-stone-500 mb-0.5">
+                              Dia
+                            </label>
+                            <input
+                              type="date"
+                              aria-label="Data da reposição"
+                              value={makeupDateInput}
+                              onChange={(e) => setMakeupDateInput(e.target.value)}
+                              className="w-full min-h-[34px] rounded-xl border border-stone-200 px-2 py-1 text-xs font-semibold"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-semibold text-stone-500 mb-0.5">
+                              Horário
+                            </label>
+                            <input
+                              type="time"
+                              aria-label="Horário da reposição"
+                              value={makeupTimeInput}
+                              onChange={(e) => setMakeupTimeInput(e.target.value)}
+                              className="w-full min-h-[34px] rounded-xl border border-stone-200 px-2 py-1 text-xs font-semibold"
+                            />
+                          </div>
+                        </div>
                         <button
                           type="button"
                           onClick={() =>
                             handleConfirmMakeup(
                               existingRecordForDate,
                               makeupDateInput,
+                              makeupTimeInput,
                             )
                           }
-                          className="min-h-[34px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1 text-xs font-bold cursor-pointer shrink-0"
+                          className="w-full min-h-[34px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1 text-xs font-bold cursor-pointer"
                         >
-                          Confirmar
+                          Confirmar reposição
                         </button>
                       </div>
                     )}
@@ -2165,8 +2222,10 @@ export function StudentDetailView({
               </h2>
               <p className="text-xs text-stone-500">
                 {isFutureEmpty
-                  ? 'Músicas que o aluno tem interesse em aprender'
-                  : `${futureSongsFromLibrary.length + (student.futureSongsCustom || []).length} música(s) na lista de desejos`}
+                  ? 'Músicas e playlist que o aluno tem interesse em aprender'
+                  : futureCount === 0 && futurePlaylistHref
+                    ? 'Playlist vinculada na lista de desejos'
+                    : `${futureCount} música(s) na lista de desejos${futurePlaylistHref ? ' • Playlist' : ''}`}
               </p>
             </div>
           </div>
@@ -2203,6 +2262,30 @@ export function StudentDetailView({
             </div>
           ) : (
             <div className="space-y-2">
+              {futurePlaylistHref && (
+                <a
+                  href={futurePlaylistHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2 transition ${
+                    playlistPlatform.isSpotify
+                      ? 'bg-emerald-50/70 hover:bg-emerald-100/70 border-emerald-200 text-emerald-900'
+                      : 'bg-violet-50/60 hover:bg-violet-100/70 border-violet-200 text-violet-900'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Link2
+                      className={`w-4 h-4 shrink-0 ${
+                        playlistPlatform.isSpotify ? 'text-emerald-600' : 'text-violet-600'
+                      }`}
+                    />
+                    <span className="text-xs sm:text-sm font-bold truncate">
+                      {playlistPlatform.label}
+                    </span>
+                  </span>
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                </a>
+              )}
               {futureSongsFromLibrary.map((song) => (
                 <div
                   key={song.id}
@@ -2280,6 +2363,66 @@ export function StudentDetailView({
                 <Plus className="w-4 h-4 text-violet-600" />
                 <span>Escolher do repertório</span>
               </button>
+            </div>
+
+            {/* Link de playlist (Spotify, YouTube Music, etc.) */}
+            <div className="rounded-2xl bg-stone-50 border border-stone-200/80 p-3 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-700">
+                  <Link2 className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Link da playlist (Spotify, YouTube, etc.)</span>
+                </label>
+                {futurePlaylistHref && (
+                  <a
+                    href={futurePlaylistHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:underline shrink-0"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>Abrir</span>
+                  </a>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  inputMode="url"
+                  value={student.futurePlaylistUrl || ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const nextStudent = {
+                      ...student,
+                      updatedAt: new Date().toISOString(),
+                    };
+                    if (val.trim()) {
+                      nextStudent.futurePlaylistUrl = val;
+                    } else {
+                      delete nextStudent.futurePlaylistUrl;
+                    }
+                    onUpdateStudent(nextStudent, false);
+                  }}
+                  placeholder="https://open.spotify.com/playlist/..."
+                  className="flex-1 min-w-0 min-h-[40px] rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-base sm:text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+                {Boolean(student.futurePlaylistUrl) && (
+                  <button
+                    type="button"
+                    aria-label="Limpar link da playlist"
+                    onClick={() => {
+                      const nextStudent = {
+                        ...student,
+                        updatedAt: new Date().toISOString(),
+                      };
+                      delete nextStudent.futurePlaylistUrl;
+                      onUpdateStudent(nextStudent, true);
+                    }}
+                    className="w-9 h-9 rounded-xl border border-stone-200 bg-white hover:bg-rose-50 text-stone-400 hover:text-rose-600 flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
             </div>
 
             {futureSongsFromLibrary.length > 0 && (
@@ -2505,6 +2648,9 @@ export function StudentDetailView({
                             {record.makeupCompletedDate ? (
                               <span className="inline-flex items-center rounded-full bg-emerald-100 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
                                 Reposta em {formatDayMonthBR(record.makeupCompletedDate)}
+                                {record.makeupCompletedTime
+                                  ? ` às ${formatTimeBR(record.makeupCompletedTime)}`
+                                  : ''}
                               </span>
                             ) : record.makeupEligibility === 'eligible' ? (
                               <span className="inline-flex items-center rounded-full bg-sky-100 border border-sky-200 px-2 py-0.5 text-[10px] font-bold text-sky-800">
@@ -2522,6 +2668,7 @@ export function StudentDetailView({
                             {record.isMakeupForDate && (
                               <span className="inline-flex items-center rounded-full bg-sky-100 border border-sky-200 px-2 py-0.5 text-[10px] font-bold text-sky-800">
                                 Reposição de {formatDayMonthBR(record.isMakeupForDate)}
+                                {record.time ? ` • ${formatTimeBR(record.time)}` : ''}
                               </span>
                             )}
                             {record.contentPending && (

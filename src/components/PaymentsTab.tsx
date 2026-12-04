@@ -690,6 +690,7 @@ export function PaymentsTab({
       if (rec.attendance) {
         updated.attendance = rec.attendance;
       }
+      if (rec.time) updated.time = rec.time;
       if (rec.canceledBy) updated.canceledBy = rec.canceledBy;
       if (rec.contentPending) {
         updated.contentPending = true;
@@ -697,6 +698,7 @@ export function PaymentsTab({
       if (rec.makeupEligibility) updated.makeupEligibility = rec.makeupEligibility;
       if (rec.makeupReason) updated.makeupReason = rec.makeupReason;
       if (rec.makeupCompletedDate) updated.makeupCompletedDate = rec.makeupCompletedDate;
+      if (rec.makeupCompletedTime) updated.makeupCompletedTime = rec.makeupCompletedTime;
       if (rec.isMakeupForDate) updated.isMakeupForDate = rec.isMakeupForDate;
       if (record.status === 'paid') {
         updated.paidAt = record.paidAt || getTodayLocalISO();
@@ -908,11 +910,13 @@ export function PaymentsTab({
             paymentStatus: targetStatus,
           };
           if (rec.attendance) baseRec.attendance = rec.attendance;
+          if (rec.time) baseRec.time = rec.time;
           if (rec.canceledBy) baseRec.canceledBy = rec.canceledBy;
           if (rec.contentPending) baseRec.contentPending = true;
           if (rec.makeupEligibility) baseRec.makeupEligibility = rec.makeupEligibility;
           if (rec.makeupReason) baseRec.makeupReason = rec.makeupReason;
           if (rec.makeupCompletedDate) baseRec.makeupCompletedDate = rec.makeupCompletedDate;
+          if (rec.makeupCompletedTime) baseRec.makeupCompletedTime = rec.makeupCompletedTime;
           if (rec.isMakeupForDate) baseRec.isMakeupForDate = rec.isMakeupForDate;
           if (targetStatus === 'paid') {
             baseRec.paidAt = paidAt;

@@ -110,6 +110,7 @@ export type MakeupReason = 'Aviso 24h' | 'Doença' | 'Outro';
 export interface LessonRecord {
   id: string;
   date: string; // YYYY-MM-DD (horário local)
+  time?: string; // HH:MM (horário da aula quando diferente/reposição)
   attendance?: LessonAttendance;
   canceledBy?: LessonCanceledBy;
   songIds: string[];
@@ -121,6 +122,7 @@ export interface LessonRecord {
   makeupEligibility?: MakeupEligibility;
   makeupReason?: MakeupReason;
   makeupCompletedDate?: string; // YYYY-MM-DD
+  makeupCompletedTime?: string; // HH:MM
   isMakeupForDate?: string; // YYYY-MM-DD
   paymentStatus?: 'paid' | 'pending';
   paidAt?: string; // YYYY-MM-DD
@@ -151,6 +153,7 @@ export interface Student {
   nextLessonNothingNew: boolean;
   futureSongIds: string[];
   futureSongsCustom: string[];
+  futurePlaylistUrl?: string;
   history: LessonRecord[];
   billing?: StudentBilling;
   paymentRecords?: Record<string, StudentPaymentRecord>;

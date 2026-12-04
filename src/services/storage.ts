@@ -217,6 +217,9 @@ function normalizeHistoryRecord(raw: Partial<LessonRecord>): LessonRecord {
   ) {
     entry.attendance = raw.attendance;
   }
+  if (typeof raw.time === 'string' && /^\d{2}:\d{2}$/.test(raw.time.trim())) {
+    entry.time = raw.time.trim();
+  }
   if (raw.contentPending === true) {
     entry.contentPending = true;
   }
@@ -243,6 +246,12 @@ function normalizeHistoryRecord(raw: Partial<LessonRecord>): LessonRecord {
     /^\d{4}-\d{2}-\d{2}$/.test(raw.makeupCompletedDate.trim())
   ) {
     entry.makeupCompletedDate = raw.makeupCompletedDate.trim();
+  }
+  if (
+    typeof raw.makeupCompletedTime === 'string' &&
+    /^\d{2}:\d{2}$/.test(raw.makeupCompletedTime.trim())
+  ) {
+    entry.makeupCompletedTime = raw.makeupCompletedTime.trim();
   }
   if (
     typeof raw.isMakeupForDate === 'string' &&
@@ -479,6 +488,9 @@ function normalizeStudent(raw: Partial<Student>): Student {
   }
   if (typeof raw.whatsapp === 'string' && raw.whatsapp.trim()) {
     normalizedStudent.whatsapp = raw.whatsapp.trim();
+  }
+  if (typeof raw.futurePlaylistUrl === 'string' && raw.futurePlaylistUrl.trim()) {
+    normalizedStudent.futurePlaylistUrl = raw.futurePlaylistUrl.trim();
   }
 
   return normalizedStudent;
